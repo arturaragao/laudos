@@ -2,4 +2,4 @@
 
 Site estático: https://arturaragao.github.io/laudos-tutu-site/
 
-Gerado do commit privado `dd441a3`.
+Gerado do commit privado `5ce73b5`.

@@ -1,4 +1,4 @@
-window.__SITE_VERSION__ = "dd441a3 · 11/12 22:26";
+window.__SITE_VERSION__ = "5ce73b5 · 11/12 23:05";
 /* ============ FORMATAÇÃO ============ */
 const FORMAT = {
   font: "Arial", size: "11pt",
@@ -5269,7 +5269,7 @@ window.tutuSite.appReady = true;
   };
   ui.toggleLeft = () => setLeftPinned(!leftPinned);
   leftToggle.addEventListener("mouseenter", () => { if (!mobile.matches) { clearTimeout(leftPeekTimer); showLeft(true); } });
-  left.addEventListener("mouseenter", () => { if (!mobile.matches) { clearTimeout(leftPeekTimer); showLeft(true); } });
+  left.addEventListener("mouseenter", () => clearTimeout(leftPeekTimer));
   left.addEventListener("mouseleave", () => {
     clearTimeout(leftPeekTimer);
     if (!leftPinned) showLeft(false);
@@ -5296,7 +5296,7 @@ window.tutuSite.appReady = true;
   };
   ui.toggleRight = () => setRightPinned(!rightPinned);
   rightToggle.addEventListener("mouseenter", () => { if (!mobile.matches) { clearTimeout(rightPeekTimer); showRight(true); } });
-  right.addEventListener("mouseenter", () => { if (!mobile.matches) { clearTimeout(rightPeekTimer); showRight(true); } });
+  right.addEventListener("mouseenter", () => clearTimeout(rightPeekTimer));
   right.addEventListener("mouseleave", () => {
     clearTimeout(rightPeekTimer);
     if (!rightPinned) showRight(false);
@@ -13780,6 +13780,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
   if (typeof window === "undefined") return;
   window.leoradEstruturados = api;
   let tabsEl, resumoEl, avisoEl, formColEl, actionsEl, abasEl, abaAtual = "Todas";
+  const arvoreAberta = new Set();
   let dialog, titleEl, backBtn, outputEl, searchWrap, search, listing, workspace, form, preview, status, insert, copy, closeBtn, current, state, result, request = 0, savedRange, closeOnInsert = false;
   const node = (tag, text = "") => { const el = document.createElement(tag); el.textContent = text; return el; };
   const button = (text, fn, cls = "") => { const b = node("button", text); b.type = "button"; if (cls) b.className = cls; b.onclick = fn; return b; };
@@ -13913,6 +13914,16 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     const q = node("span", "?"); q.className = "leorad-ajuda-q"; q.setAttribute("aria-hidden", "true");
     const t = node("span", texto); t.className = "leorad-ajuda-tip"; t.setAttribute("role", "tooltip");
     const w = node("span"); w.className = "leorad-ajuda"; w.append(q, t);
+    const abre = () => {
+      w.classList.add("on");
+      const r = q.getBoundingClientRect(), tr = t.getBoundingClientRect(), m = 8;
+      const x = Math.min(Math.max(r.left + r.width / 2 - tr.width / 2, m), innerWidth - tr.width - m);
+      let y = r.top - tr.height - 6; if (y < m) y = r.bottom + 6;
+      t.style.left = x + "px"; t.style.top = Math.min(y, innerHeight - tr.height - m) + "px";
+    };
+    const fecha = () => w.classList.remove("on");
+    w.addEventListener("mouseenter", abre); w.addEventListener("mouseleave", fecha);
+    w.addEventListener("click", e => { e.stopPropagation(); e.preventDefault(); w.classList.contains("on") ? fecha() : abre(); });
     return w;
   }
   function renderFieldNode(f, data, path, context, compact = false) {
@@ -13947,7 +13958,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
       const opcoes = f.opcoes || [];
       for (const [i, o] of opcoes.entries()) {
         const option = node("option", o.rotulo ?? String(o.valor)); option.value = String(i);
-        option.selected = input.multiple ? data[f.id].includes(o.valor) : data[f.id] === o.valor;
+        option.selected = input.multiple ? (data[f.id] || []).includes(o.valor) : data[f.id] === o.valor;
         input.append(option);
       }
       const useChips = opcoes.length > 0 && (opcoes.length <= 12 || opcoes.some(o => o.ajuda || o.imagem || o.esquema));
@@ -13959,13 +13970,10 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
         chipsWrap.className = "leorad-chips";
         chipsWrap.setAttribute("role", input.multiple ? "group" : "radiogroup");
         chipsWrap.setAttribute("aria-label", "Opções de " + (f.rotulo || f.id));
-        const painel = node("div"); painel.className = "leorad-ajuda-painel"; painel.hidden = true; painel.setAttribute("aria-live", "polite");
-        const painelImg = node("img"); painelImg.alt = ""; painelImg.className = "leorad-ajuda-img"; painelImg.hidden = true;
-        const painelTx = node("p"), painelCred = node("small"); painelCred.className = "leorad-ajuda-cred";
-        painel.append(painelImg, painelTx, painelCred);
-        chipsWrap.addEventListener("mouseleave", () => { if (!chipsWrap.contains(document.activeElement)) painel.hidden = true; });
-        chipsWrap.addEventListener("focusout", e => { if (!chipsWrap.contains(e.relatedTarget)) painel.hidden = true; });
+        const vazioIdx = input.multiple ? -1 : opcoes.findIndex(o => o.rotulo ? /^[\s—–-]+$/.test(o.rotulo) : (o.valor === "" || o.valor == null));
+        if (!input.multiple && opcoes.length <= 5 && !opcoes.some(o => o.imagem || o.esquema)) w.classList.add("leorad-field-curto");
         const chipBtns = opcoes.map((o, idx) => {
+          if (idx === vazioIdx) return null;
           const b = node("button"); b.type = "button"; b.className = "leorad-chip";
           b.dataset.idx = String(idx);
           b.setAttribute("role", input.multiple ? "button" : "radio");
@@ -13976,14 +13984,8 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
           }
           const tx = node("span", o.rotulo ?? String(o.valor));
           b.append(tx);
-          if (o.ajuda) { b.append(ajudaIcone(o.ajuda)); b.setAttribute("aria-description", o.ajuda); }
-          const mostra = () => {
-            if (!o.ajuda && !src) { painel.hidden = true; return; }
-            painelTx.textContent = o.ajuda || ""; painelImg.hidden = !src; if (src) painelImg.src = src;
-            const cred = o.imagem?.credito || (o.esquema ? "Esquema ilustrativo" : "");
-            painelCred.textContent = cred; painelCred.hidden = !cred || !src; painel.hidden = false;
-          };
-          b.addEventListener("mouseenter", mostra); b.addEventListener("focus", mostra);
+          if (o.ajuda) { b.append(ajudaIcone(o.ajuda)); b.classList.add("leorad-chip-com-ajuda"); b.setAttribute("aria-description", o.ajuda); }
+          if (o.imagem?.credito) b.title = o.imagem.credito;
           if (typeof o.pontos === "number" && o.pontos > 0) {
             const pts = node("small", `+${o.pontos}`); pts.className = "leorad-chip-pts";
             b.append(pts);
@@ -13991,6 +13993,8 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
           b.onclick = () => {
             if (input.multiple) {
               input.options[idx].selected = !input.options[idx].selected;
+            } else if (Number(input.value) === idx && vazioIdx >= 0) {
+              input.value = String(vazioIdx);
             } else {
               input.value = String(idx);
             }
@@ -14000,22 +14004,23 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
           return b;
         });
         const syncChips = () => {
-          let activeIdx = 0;
+          let activeIdx = chipBtns.findIndex(Boolean);
           chipBtns.forEach((b, idx) => {
+            if (!b) return;
             const on = input.multiple ? input.options[idx].selected : Number(input.value) === idx;
             if (on && !input.multiple) activeIdx = idx;
             b.classList.toggle("selected", on);
             b.setAttribute(input.multiple ? "aria-pressed" : "aria-checked", String(on));
           });
           if (input.multiple) {
-            const firstOn = chipBtns.findIndex((_, idx) => input.options[idx].selected);
-            activeIdx = firstOn >= 0 ? firstOn : 0;
+            const firstOn = chipBtns.findIndex((b, idx) => b && input.options[idx].selected);
+            activeIdx = firstOn >= 0 ? firstOn : chipBtns.findIndex(Boolean);
           }
-          chipBtns.forEach((b, idx) => { b.tabIndex = idx === activeIdx ? 0 : -1; });
+          chipBtns.forEach((b, idx) => { if (b) b.tabIndex = idx === activeIdx ? 0 : -1; });
         };
         syncCallbacks.push(syncChips);
         syncChips();
-        w.append(chipsWrap, painel);
+        w.append(chipsWrap);
       }
     } else if (f.tipo === "check") {
       input.type = "checkbox";
@@ -14035,6 +14040,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
       const inpRow = node("div"); inpRow.className = "leorad-input-wrap";
       inpRow.append(input);
       if (f.unidade) { const u = node("small", f.unidade); u.className = "leorad-unit"; inpRow.append(u); }
+      w.classList.add("leorad-field-curto");
       w.append(label, inpRow);
     }
     const change = () => {
@@ -14190,7 +14196,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     kbdHint.className = "leorad-kbd-hint";
     avisoEl = node("p"); avisoEl.className = "leorad-aviso"; avisoEl.hidden = true;
     formColEl = formCol;
-    formCol.append(avisoEl, form, kbdHint);
+    formCol.append(form, kbdHint);
 
     const prevCol = node("div"); prevCol.className = "leorad-prev-col";
     const prevLabel = node("div", "Prévia do laudo"); prevLabel.className = "leorad-prev-label";
@@ -14240,20 +14246,20 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     insert.disabled = copy.disabled = true;
     const actions = node("div"); actions.className = "leorad-actions"; actions.append(insert, copy);
     actionsEl = actions;
-    prevCol.append(prevLabel, tabsEl, preview, resumoEl, status, actions);
+    prevCol.append(prevLabel, tabsEl, preview, resumoEl, status, actions, avisoEl);
     workspace.append(formCol, prevCol);
 
     search.addEventListener("keydown", e => {
       if (e.key === "ArrowDown" || e.key === "Enter") {
-        const btns = [...listing.querySelectorAll(".leorad-item-btn")];
+        const btns = [...listing.querySelectorAll(".leorad-item-btn, .leorad-area > summary")].filter(b => b.getClientRects().length);
         if (!btns.length) return;
         e.preventDefault();
-        if (e.key === "Enter" && btns.length === 1) btns[0].click();
+        if (e.key === "Enter" && btns.length === 1 && btns[0].tagName !== "SUMMARY") btns[0].click();
         else btns[0].focus();
       }
     });
     listing.addEventListener("keydown", e => {
-      const btns = [...listing.querySelectorAll(".leorad-item-btn")];
+      const btns = [...listing.querySelectorAll(".leorad-item-btn, .leorad-area > summary")].filter(b => b.getClientRects().length);
       const i = btns.indexOf(document.activeElement);
       if (i < 0) return;
       if (e.key === "ArrowRight" || e.key === "ArrowDown") { e.preventDefault(); btns[(i + 1) % btns.length].focus(); }
@@ -14427,27 +14433,54 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
           b.setAttribute("role", "tab"); b.setAttribute("aria-selected", String(abaAtual === a)); abasEl.append(b);
         }
       }
+      function card(item) {
+        const c = node("div"); c.className = "leorad-item-card";
+        const btn = button(item.titulo, () => openFicha(item), "leorad-item-btn");
+        c.onclick = e => { if (e.target !== btn) btn.click(); };
+        c.append(btn);
+        if (item.aba === "LeoRad") { const lr = node("span", "LeoRad"); lr.className = "leorad-badge leorad-badge-ext"; c.append(lr); }
+        return c;
+      }
+      const modalidadesDe = m => [...new Set(String(m || "Outras").replace(/PET\/TC/g, "PET-TC").replace(/Angio-/g, "").split("/").map(x => x.trim()).filter(Boolean))];
       function list() {
         listing.replaceChildren();
         const termos = fold(search.value).split(/\s+/).filter(Boolean);
-        for (const item of index.filter(i => (abaAtual === "Todas" || i.aba === abaAtual) &&
-          termos.every(t => fold([i.titulo, i.modalidade, i.grupo, i.aba, i.palavras].join(" ")).includes(t)))) {
-          const card = node("div"); card.className = "leorad-item-card";
-          const btn = button(item.titulo, () => openFicha(item), "leorad-item-btn");
-          card.onclick = e => { if (e.target !== btn) btn.click(); };
-          card.append(btn);
-          const metaRow = node("div"); metaRow.className = "leorad-item-meta";
-          if (item.modalidade) {
-            const badge = node("span", item.modalidade); badge.className = "leorad-badge";
-            metaRow.append(badge);
+        const itens = index.filter(i => (abaAtual === "Todas" || i.aba === abaAtual) &&
+          termos.every(t => fold([i.titulo, i.modalidade, i.grupo, i.aba, i.palavras].join(" ")).includes(t)));
+        listing.classList.toggle("leorad-arvore", !termos.length);
+        if (termos.length) {
+          for (const item of itens) {
+            const c = card(item); const meta = [item.grupo, item.modalidade].filter(Boolean).join(" · ");
+            if (meta) { const g = node("span", meta); g.className = "leorad-item-grupo"; c.append(g); }
+            listing.append(c);
           }
-          if (item.grupo) {
-            const grp = node("span", item.grupo); grp.className = "leorad-item-grupo";
-            metaRow.append(grp);
+        } else {
+          const areas = new Map();
+          for (const item of itens) {
+            const a = item.grupo || "Outras";
+            if (!areas.has(a)) areas.set(a, new Map());
+            for (const m of modalidadesDe(item.modalidade)) {
+              const mm = areas.get(a); if (!mm.has(m)) mm.set(m, []); mm.get(m).push(item);
+            }
           }
-          if (item.aba === "LeoRad") { const lr = node("span", "LeoRad"); lr.className = "leorad-badge leorad-badge-ext"; metaRow.append(lr); }
-          if (metaRow.childElementCount) card.append(metaRow);
-          listing.append(card);
+          const ordemMod = ["US", "TC", "RM", "PET-TC", "PET", "Clínico"];
+          for (const [a, mods] of [...areas].sort((x, y) => x[0].localeCompare(y[0], "pt"))) {
+            const det = node("details"); det.className = "leorad-area"; det.open = arvoreAberta.has(a);
+            det.addEventListener("toggle", () => { det.open ? arvoreAberta.add(a) : arvoreAberta.delete(a); });
+            const n = new Set([...mods.values()].flat()).size;
+            const sum = node("summary"); sum.append(node("span", a)); const cnt = node("small", String(n)); cnt.className = "leorad-area-n"; sum.append(cnt);
+            det.append(sum);
+            const ramos = node("div"); ramos.className = "leorad-ramos";
+            const pos = m => { const i = ordemMod.indexOf(m); return i < 0 ? 99 : i; };
+            for (const [m, lst] of [...mods].sort((x, y) => pos(x[0]) - pos(y[0]) || x[0].localeCompare(y[0], "pt"))) {
+              const ramo = node("div"); ramo.className = "leorad-ramo";
+              const tag = node("span", m); tag.className = "leorad-badge leorad-ramo-mod";
+              const folhas = node("div"); folhas.className = "leorad-folhas";
+              lst.sort((x, y) => x.titulo.localeCompare(y.titulo, "pt")).forEach(item => folhas.append(card(item)));
+              ramo.append(tag, folhas); ramos.append(ramo);
+            }
+            det.append(ramos); listing.append(det);
+          }
         }
         if (!listing.childElementCount) listing.append(node("p", "Nenhuma ferramenta encontrada."));
         if (aviso) { const msg = node("p", aviso); msg.setAttribute("role", "status"); msg.className = "leorad-lista-aviso"; listing.append(msg); }
@@ -19732,11 +19765,11 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
   ],
   conclusao: [
     { modelo: "Lesão polipoide da vesícula biliar com sinais de invasão, suspeita para neoplasia.", quando: { campo: "fora", igual: "invasao" } },
-    { modelo: "Pólipo na vesícula biliar, medindo {{tam}} mm (SRU 2022: risco {{risco}}).", quando: { todos: [{ campo: "num", igual: "único" }, { nao: { campo: "fora", em: ["invasao", "cep"] } }] } },
-    { modelo: "Pólipos na vesícula biliar, o maior medindo {{tam}} mm (SRU 2022: risco {{risco}}).", quando: { todos: [{ campo: "num", igual: "múltiplos" }, { nao: { campo: "fora", em: ["invasao", "cep"] } }] } },
+    { modelo: "Pólipo na vesícula biliar, medindo {{tam}} mm.", quando: { todos: [{ campo: "num", igual: "único" }, { nao: { campo: "fora", em: ["invasao", "cep"] } }] } },
+    { modelo: "Pólipos na vesícula biliar, o maior medindo {{tam}} mm.", quando: { todos: [{ campo: "num", igual: "múltiplos" }, { nao: { campo: "fora", em: ["invasao", "cep"] } }] } },
     { modelo: "Pólipo na vesícula biliar, medindo {{tam}} mm, em paciente com colangite esclerosante primária.", quando: { campo: "fora", igual: "cep" } },
     { modelo: "Crescimento de {{dabs}} mm em relação ao exame anterior.", quando: { campo: "cresc", igual: "sim" } },
-    { modelo: "Recomendação (SRU 2022): {{rec}}.", quando: { campo: "conduta", igual: true } }
+    { modelo: "Recomendação (SRU 2022, risco {{risco}}): {{rec}}.", quando: { campo: "conduta", igual: true } }
   ],
   resumo: [
     { titulo: "Antes de classificar", itens: [
@@ -19768,10 +19801,10 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     { entrada: { tam: 9, morf: "pedunculada, com pedículo fino" }, espera: { risco: "extremamente baixo", rec: "sem necessidade de seguimento" }, contem: "medindo 9 mm, compatível com pólipo." },
     { entrada: { tam: 10, morf: "pedunculada, com aspecto em “bola na parede”" }, espera: { rec: "US em 6, 12 e 24 meses; avaliação cirúrgica se crescer 4 mm ou mais em 12 meses ou atingir 15 mm" } },
     { entrada: { tam: 9, morf: "pedunculada, com pedículo fino", geo: true }, espera: { risco: "baixo", rec: "US em 12 meses; avaliação cirúrgica se crescer 4 mm ou mais em 12 meses ou atingir 15 mm" } },
-    { entrada: { tam: 15, morf: "pedunculada, com pedículo fino", conduta: true }, espera: { rec: "avaliação cirúrgica" }, contem: "Recomendação (SRU 2022): avaliação cirúrgica." },
+    { entrada: { tam: 15, morf: "pedunculada, com pedículo fino", conduta: true }, espera: { rec: "avaliação cirúrgica" }, contem: "avaliação cirúrgica." },
     { entrada: { tam: 6, morf: "séssil, de base larga", local: "aderida à parede do fundo da vesícula biliar" }, espera: { risco: "baixo", rec: "sem necessidade de seguimento" }, contem: "imagem ecogênica aderida à parede do fundo da vesícula biliar" },
     { entrada: { tam: 7, morf: "séssil, de base larga" }, espera: { rec: "US em 12 meses; avaliação cirúrgica se crescer 4 mm ou mais em 12 meses ou atingir 15 mm" } },
-    { entrada: { tam: 12, morf: "pedunculada, com pedículo espesso", num: "múltiplos" }, espera: { risco: "baixo" }, contem: "Pólipos na vesícula biliar, o maior medindo 12 mm (SRU 2022: risco baixo)." },
+    { entrada: { tam: 12, morf: "pedunculada, com pedículo espesso", num: "múltiplos" }, espera: { risco: "baixo" }, contem: "Pólipos na vesícula biliar, o maior medindo 12 mm." },
     { entrada: { tam: 6, morf: "séssil, de base larga", parede: "espessamento" }, espera: { risco: "indeterminado", rec: "US em 6, 12, 24 e 36 meses (ou avaliação cirúrgica); avaliação cirúrgica se crescer 4 mm ou mais em 12 meses ou atingir 7 mm" } },
     { entrada: { tam: 7, morf: "séssil, de base larga", parede: "espessamento" }, espera: { rec: "avaliação cirúrgica" } },
     { entrada: { tam: 9, morf: "pedunculada, com pedículo fino", ctx: "seguimento", ant: 5, meses: 10 }, espera: { cresc: "sim", rec: "avaliação cirúrgica (crescimento de 4 mm ou mais em até 12 meses)" }, contem: "houve aumento de 4 mm." },
@@ -21147,7 +21180,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     },
     { modelo: "Avaliação anexial incompleta (O-RADS US 0).", quando: { todos: [{ campo: "nles", em: ["1", "2"] }, { campo: "l1_orads", igual: 0 }] } },
     {
-      modelo: "{{l1_nome}} {{l1_lado}}, {{l1_risco}} (O-RADS US {{l1_orads}}).",
+      modelo: "{{l1_nome}} {{l1_lado}} (O-RADS {{l1_orads}}).",
       quando: { todos: [{ campo: "nles", em: ["1", "2"] }, { campo: "l1_orads", minimo: 2 }] }
     },
     {
@@ -21163,7 +21196,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
       quando: { todos: [{ campo: "nles", em: ["2"] }, { campo: "l2_orads", igual: 1 }] }
     },
     { modelo: "Avaliação anexial incompleta (O-RADS US 0).", quando: { todos: [{ campo: "nles", em: ["2"] }, { campo: "l2_orads", igual: 0 }] } },
-    { modelo: "{{l2_nome}} {{l2_lado}}, {{l2_risco}} (O-RADS US {{l2_orads}}).", quando: { todos: [{ campo: "nles", em: ["2"] }, { campo: "l2_orads", minimo: 2 }] } },
+    { modelo: "{{l2_nome}} {{l2_lado}} (O-RADS {{l2_orads}}).", quando: { todos: [{ campo: "nles", em: ["2"] }, { campo: "l2_orads", minimo: 2 }] } },
     {
       modelo: "Recomendação (O-RADS US v2022): {{l2_rec}}.",
       quando: { todos: [{ campo: "nles", em: ["2"] }, { campo: "conduta", igual: true }, { campo: "nles", igual: "1" }] }
@@ -21262,7 +21295,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     {
       entrada: { meno: "pré-menopausa", l1_tipo: "lesão de aspecto clássico benigno", l1_classica: "endometrioma", l1_tam: 40, l1_lado: "no ovário direito" },
       espera: { l1_orads: 2 },
-      contem: "Endometrioma no ovário direito, com risco de malignidade inferior a 1% (O-RADS US 2)."
+      contem: "Endometrioma no ovário direito (O-RADS 2)."
     },
     { entrada: { meno: "pré-menopausa", l1_tipo: "lesão de aspecto clássico benigno", l1_classica: "cisto dermoide", l1_tam: 110 }, espera: { l1_orads: 3 } },
     { entrada: { meno: "pré-menopausa", l1_tipo: "lesão de aspecto clássico benigno", l1_classica: "hidrossalpinge", l1_tam: 120 }, espera: { l1_orads: 2 } },
@@ -21317,7 +21350,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
         conduta: true
       },
       espera: { l1_orads: 5, pior: 5 },
-      contem: "Lesão anexial no ovário direito, com alto risco de malignidade (50% ou mais) (O-RADS US 5)."
+      contem: "Lesão anexial no ovário direito (O-RADS 5)."
     },
     { entrada: { meno: "pré-menopausa", l1_tipo: "cisto simples", l1_tam: 40, ascite: true }, espera: { l1_orads: 5, pior: 5 } },
     { entrada: { l1_tipo: "cisto unilocular de parede interna irregular", l1_tam: 30 }, espera: { l1_orads: 3 } },
@@ -23321,7 +23354,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     { modelo: "Componente sólido heterogêneo em T2, sem restrição acentuada à difusão.", quando: { campo: "homdwi", igual: "não" } }
   ],
   conclusao: [
-    { modelo: "Nódulo sólido no rim {{rim}}, com probabilidade {{prob}} de carcinoma de células renais de células claras (ccLS {{ccls}})." },
+    { modelo: "Nódulo sólido no rim {{rim}} (ccLS {{ccls}})." },
     { modelo: "Diagnóstico diferencial principal: {{dif}}." },
     { modelo: "Sugestão (ccLS v2.0): {{rec}}.", quando: { campo: "conduta", igual: true } }
   ],
@@ -23361,7 +23394,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
   ],
   casos: [
     { entrada: { rim: "direito", terco: "no terço médio do", tam: 28, t2: "hiper", cmp: "intenso", gord: "sim" }, espera: { ccls: 5 },
-      contem: "Nódulo sólido no rim direito, com probabilidade muito alta de carcinoma de células renais de células claras (ccLS 5)." },
+      contem: "Nódulo sólido no rim direito (ccLS 5)." },
     { entrada: { rim: "direito", tam: 25, t2: "hiper", cmp: "intenso", gord: "não", sei: "sim" }, espera: { ccls: 3, dif: "oncocitoma" }, contem: "Diagnóstico diferencial principal: oncocitoma." },
     { entrada: { rim: "direito", tam: 25, t2: "hiper", cmp: "intenso", gord: "não", sei: "não" }, espera: { ccls: 4, dif: "" }, naoContem: "Diagnóstico diferencial" },
     { entrada: { rim: "esquerdo", tam: 30, t2: "iso", cmp: "intenso", sei: "não" }, espera: { ccls: 4, dif: "carcinoma de células renais cromófobo" } },
@@ -25700,7 +25733,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
           tipo: "select",
           mostrarSe: { campo: "nobs", em: ["1", "2", "3"] },
           opcoes: [
-            { valor: "", rotulo: "Pelo algoritmo (LR-3/4/5)", ajuda: "Use a tabela diagnóstica (APHE, tamanho e características maiores)." },
+            { valor: "", rotulo: "Pelo algoritmo (LR-3/4/5)", ajuda: "Preencha APHE, tamanho e critérios maiores abaixo. Ao lado há exemplos prontos de LR-1, LR-2 e LR-3 para comparar." },
             { valor: "LR-NC", rotulo: "LR-NC", ajuda: "Não categorizável por degradação ou omissão de fases." },
             {
               valor: "LR-TIV",
@@ -25709,8 +25742,15 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
               esquema: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 90"><rect x="4" y="4" width="112" height="82" rx="14" fill="#dfe7f1" stroke="#334" stroke-width="2"/><path d="M10 40H110" stroke="#334" stroke-width="14"/><path d="M10 40H110" stroke="#dfe7f1" stroke-width="10"/><rect x="40" y="35" width="40" height="10" fill="#f4d9a6" stroke="#334" stroke-width="1.5"/><text x="60" y="82" font-size="11" font-family="sans-serif" text-anchor="middle" fill="#334">veia porta</text></svg>'
             },
             { valor: "LR-M", rotulo: "LR-M", ajuda: "Maligna mas não típica de CHC (achados em alvo ou não em alvo)." },
-            { valor: "LR-1", rotulo: "LR-1", ajuda: "Definitivamente benigna (ex.: cisto, hemangioma típico, pseudolesão perfusional)." },
-            { valor: "LR-2", rotulo: "LR-2", ajuda: "Provavelmente benigna (ex.: nódulo sólido distinto sem características maiores < 20 mm)." }
+            { valor: "LR-1 cisto", rotulo: "LR-1 · Cisto simples", ajuda: "Bem delimitado, conteúdo líquido homogêneo, sem realce; hipersinal acentuado em T2.", esquema: "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 90\"><rect x=\"4\" y=\"4\" width=\"112\" height=\"82\" rx=\"14\" fill=\"#dfe7f1\" stroke=\"#334\" stroke-width=\"2\"/><circle cx=\"60\" cy=\"40\" r=\"20\" fill=\"#5d6b7d\" stroke=\"#334\" stroke-width=\"1.5\"/><text x=\"60\" y=\"82\" font-size=\"10\" text-anchor=\"middle\" fill=\"#334\">sem realce</text></svg>" },
+            { valor: "LR-1 hemangioma", rotulo: "LR-1 · Hemangioma típico", ajuda: "Realce periférico nodular descontínuo na arterial, com enchimento centrípeto progressivo; hipersinal acentuado em T2.", esquema: "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 90\"><rect x=\"4\" y=\"4\" width=\"112\" height=\"82\" rx=\"14\" fill=\"#dfe7f1\" stroke=\"#334\" stroke-width=\"2\"/><circle cx=\"60\" cy=\"40\" r=\"21\" fill=\"#9aa8b8\" stroke=\"#334\" stroke-width=\"1.5\"/><g fill=\"#f5f7fa\"><circle cx=\"42\" cy=\"34\" r=\"5\"/><circle cx=\"52\" cy=\"22\" r=\"4.5\"/><circle cx=\"70\" cy=\"22\" r=\"4\"/><circle cx=\"79\" cy=\"38\" r=\"5\"/><circle cx=\"70\" cy=\"56\" r=\"4.5\"/><circle cx=\"47\" cy=\"53\" r=\"4\"/></g><text x=\"60\" y=\"82\" font-size=\"10\" text-anchor=\"middle\" fill=\"#334\">arterial</text></svg>" },
+            { valor: "LR-1 perfusional", rotulo: "LR-1 · Alteração perfusional", ajuda: "Área em cunha periférica com realce arterial, sem efeito de massa, isoatenuante nas fases tardias.", esquema: "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 90\"><rect x=\"4\" y=\"4\" width=\"112\" height=\"82\" rx=\"14\" fill=\"#dfe7f1\" stroke=\"#334\" stroke-width=\"2\"/><path d=\"M112 14 L60 46 L112 72 Z\" fill=\"#f2d7a6\" stroke=\"#334\" stroke-width=\"1.5\"/><text x=\"60\" y=\"82\" font-size=\"10\" text-anchor=\"middle\" fill=\"#334\">arterial</text></svg>" },
+            { valor: "LR-1 gordura", rotulo: "LR-1 · Gordura focal ou área poupada", ajuda: "Área geográfica sem efeito de massa, vasos atravessando sem distorção; queda de sinal na fase fora de fase (gordura).", esquema: "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 90\"><rect x=\"4\" y=\"4\" width=\"112\" height=\"82\" rx=\"14\" fill=\"#dfe7f1\" stroke=\"#334\" stroke-width=\"2\"/><path d=\"M30 30 Q45 18 62 28 T92 34 Q96 52 78 56 T44 60 Q24 50 30 30Z\" fill=\"#c9d2dc\" stroke=\"#334\" stroke-width=\"1.5\" stroke-dasharray=\"4 3\"/><path d=\"M20 44 H100\" stroke=\"#8a97a6\" stroke-width=\"2\"/><text x=\"60\" y=\"82\" font-size=\"10\" text-anchor=\"middle\" fill=\"#334\">vaso sem desvio</text></svg>" },
+            { valor: "LR-2 nodulo", rotulo: "LR-2 · Nódulo < 20 mm sem critério maior", ajuda: "Nódulo distinto < 20 mm, sem APHE, washout, cápsula ou crescimento limiar, sem características auxiliares de malignidade.", esquema: "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 90\"><rect x=\"4\" y=\"4\" width=\"112\" height=\"82\" rx=\"14\" fill=\"#dfe7f1\" stroke=\"#334\" stroke-width=\"2\"/><circle cx=\"60\" cy=\"40\" r=\"11\" fill=\"#aab6c4\" stroke=\"#334\" stroke-width=\"1.5\"/><text x=\"60\" y=\"82\" font-size=\"10\" text-anchor=\"middle\" fill=\"#334\">< 20 mm</text></svg>" },
+            { valor: "LR-2 hemangioma", rotulo: "LR-2 · Provável hemangioma (atípico)", ajuda: "Aspecto sugestivo de hemangioma sem todos os critérios típicos (ex.: enchimento incompleto, fase única).", esquema: "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 90\"><rect x=\"4\" y=\"4\" width=\"112\" height=\"82\" rx=\"14\" fill=\"#dfe7f1\" stroke=\"#334\" stroke-width=\"2\"/><circle cx=\"60\" cy=\"40\" r=\"18\" fill=\"#aab6c4\" stroke=\"#334\" stroke-width=\"1.5\"/><g fill=\"#f5f7fa\"><circle cx=\"46\" cy=\"32\" r=\"4\"/><circle cx=\"72\" cy=\"30\" r=\"3.5\"/></g></svg>" },
+            { valor: "LR-2 siderotico", rotulo: "LR-2 · Nódulo siderótico ou regenerativo", ajuda: "Nódulo com hipossinal acentuado em T2*/fora de fase (ferro), sem critério maior, em fígado cirrótico.", esquema: "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 90\"><rect x=\"4\" y=\"4\" width=\"112\" height=\"82\" rx=\"14\" fill=\"#dfe7f1\" stroke=\"#334\" stroke-width=\"2\"/><g fill=\"#3c4656\"><circle cx=\"40\" cy=\"30\" r=\"6\"/><circle cx=\"62\" cy=\"44\" r=\"7\"/><circle cx=\"82\" cy=\"28\" r=\"5\"/><circle cx=\"48\" cy=\"58\" r=\"5\"/></g><text x=\"60\" y=\"82\" font-size=\"10\" text-anchor=\"middle\" fill=\"#334\">T2*</text></svg>" },
+            { valor: "LR-3 sem aphe", rotulo: "LR-3 · < 20 mm sem APHE nem critério maior", ajuda: "Exemplo de LR-3: nódulo < 20 mm sem hiper-realce arterial e sem washout, cápsula ou crescimento limiar.", esquema: "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 90\"><rect x=\"4\" y=\"4\" width=\"112\" height=\"82\" rx=\"14\" fill=\"#dfe7f1\" stroke=\"#334\" stroke-width=\"2\"/><circle cx=\"60\" cy=\"40\" r=\"14\" fill=\"#b9c3cf\" stroke=\"#334\" stroke-width=\"1.5\"/><text x=\"60\" y=\"82\" font-size=\"10\" text-anchor=\"middle\" fill=\"#334\">sem APHE</text></svg>" },
+            { valor: "LR-3 aphe10", rotulo: "LR-3 · APHE < 10 mm sem outro critério", ajuda: "Exemplo de LR-3: hiper-realce arterial não periférico < 10 mm, sem washout, cápsula ou crescimento limiar.", esquema: "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 90\"><rect x=\"4\" y=\"4\" width=\"112\" height=\"82\" rx=\"14\" fill=\"#dfe7f1\" stroke=\"#334\" stroke-width=\"2\"/><circle cx=\"60\" cy=\"40\" r=\"8\" fill=\"#ffffff\" stroke=\"#334\" stroke-width=\"2\"/><text x=\"60\" y=\"82\" font-size=\"10\" text-anchor=\"middle\" fill=\"#334\">APHE < 10 mm</text></svg>" }
           ]
         },
         {
@@ -25930,7 +25970,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
           tipo: "select",
           mostrarSe: { campo: "nobs", em: ["2", "3"] },
           opcoes: [
-            { valor: "", rotulo: "Pelo algoritmo (LR-3/4/5)", ajuda: "Use a tabela diagnóstica (APHE, tamanho e características maiores)." },
+            { valor: "", rotulo: "Pelo algoritmo (LR-3/4/5)", ajuda: "Preencha APHE, tamanho e critérios maiores abaixo. Ao lado há exemplos prontos de LR-1, LR-2 e LR-3 para comparar." },
             { valor: "LR-NC", rotulo: "LR-NC", ajuda: "Não categorizável por degradação ou omissão de fases." },
             {
               valor: "LR-TIV",
@@ -25939,8 +25979,15 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
               esquema: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 90"><rect x="4" y="4" width="112" height="82" rx="14" fill="#dfe7f1" stroke="#334" stroke-width="2"/><path d="M10 40H110" stroke="#334" stroke-width="14"/><path d="M10 40H110" stroke="#dfe7f1" stroke-width="10"/><rect x="40" y="35" width="40" height="10" fill="#f4d9a6" stroke="#334" stroke-width="1.5"/><text x="60" y="82" font-size="11" font-family="sans-serif" text-anchor="middle" fill="#334">veia porta</text></svg>'
             },
             { valor: "LR-M", rotulo: "LR-M", ajuda: "Maligna mas não típica de CHC (achados em alvo ou não em alvo)." },
-            { valor: "LR-1", rotulo: "LR-1", ajuda: "Definitivamente benigna (ex.: cisto, hemangioma típico, pseudolesão perfusional)." },
-            { valor: "LR-2", rotulo: "LR-2", ajuda: "Provavelmente benigna (ex.: nódulo sólido distinto sem características maiores < 20 mm)." }
+            { valor: "LR-1 cisto", rotulo: "LR-1 · Cisto simples", ajuda: "Bem delimitado, conteúdo líquido homogêneo, sem realce; hipersinal acentuado em T2.", esquema: "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 90\"><rect x=\"4\" y=\"4\" width=\"112\" height=\"82\" rx=\"14\" fill=\"#dfe7f1\" stroke=\"#334\" stroke-width=\"2\"/><circle cx=\"60\" cy=\"40\" r=\"20\" fill=\"#5d6b7d\" stroke=\"#334\" stroke-width=\"1.5\"/><text x=\"60\" y=\"82\" font-size=\"10\" text-anchor=\"middle\" fill=\"#334\">sem realce</text></svg>" },
+            { valor: "LR-1 hemangioma", rotulo: "LR-1 · Hemangioma típico", ajuda: "Realce periférico nodular descontínuo na arterial, com enchimento centrípeto progressivo; hipersinal acentuado em T2.", esquema: "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 90\"><rect x=\"4\" y=\"4\" width=\"112\" height=\"82\" rx=\"14\" fill=\"#dfe7f1\" stroke=\"#334\" stroke-width=\"2\"/><circle cx=\"60\" cy=\"40\" r=\"21\" fill=\"#9aa8b8\" stroke=\"#334\" stroke-width=\"1.5\"/><g fill=\"#f5f7fa\"><circle cx=\"42\" cy=\"34\" r=\"5\"/><circle cx=\"52\" cy=\"22\" r=\"4.5\"/><circle cx=\"70\" cy=\"22\" r=\"4\"/><circle cx=\"79\" cy=\"38\" r=\"5\"/><circle cx=\"70\" cy=\"56\" r=\"4.5\"/><circle cx=\"47\" cy=\"53\" r=\"4\"/></g><text x=\"60\" y=\"82\" font-size=\"10\" text-anchor=\"middle\" fill=\"#334\">arterial</text></svg>" },
+            { valor: "LR-1 perfusional", rotulo: "LR-1 · Alteração perfusional", ajuda: "Área em cunha periférica com realce arterial, sem efeito de massa, isoatenuante nas fases tardias.", esquema: "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 90\"><rect x=\"4\" y=\"4\" width=\"112\" height=\"82\" rx=\"14\" fill=\"#dfe7f1\" stroke=\"#334\" stroke-width=\"2\"/><path d=\"M112 14 L60 46 L112 72 Z\" fill=\"#f2d7a6\" stroke=\"#334\" stroke-width=\"1.5\"/><text x=\"60\" y=\"82\" font-size=\"10\" text-anchor=\"middle\" fill=\"#334\">arterial</text></svg>" },
+            { valor: "LR-1 gordura", rotulo: "LR-1 · Gordura focal ou área poupada", ajuda: "Área geográfica sem efeito de massa, vasos atravessando sem distorção; queda de sinal na fase fora de fase (gordura).", esquema: "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 90\"><rect x=\"4\" y=\"4\" width=\"112\" height=\"82\" rx=\"14\" fill=\"#dfe7f1\" stroke=\"#334\" stroke-width=\"2\"/><path d=\"M30 30 Q45 18 62 28 T92 34 Q96 52 78 56 T44 60 Q24 50 30 30Z\" fill=\"#c9d2dc\" stroke=\"#334\" stroke-width=\"1.5\" stroke-dasharray=\"4 3\"/><path d=\"M20 44 H100\" stroke=\"#8a97a6\" stroke-width=\"2\"/><text x=\"60\" y=\"82\" font-size=\"10\" text-anchor=\"middle\" fill=\"#334\">vaso sem desvio</text></svg>" },
+            { valor: "LR-2 nodulo", rotulo: "LR-2 · Nódulo < 20 mm sem critério maior", ajuda: "Nódulo distinto < 20 mm, sem APHE, washout, cápsula ou crescimento limiar, sem características auxiliares de malignidade.", esquema: "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 90\"><rect x=\"4\" y=\"4\" width=\"112\" height=\"82\" rx=\"14\" fill=\"#dfe7f1\" stroke=\"#334\" stroke-width=\"2\"/><circle cx=\"60\" cy=\"40\" r=\"11\" fill=\"#aab6c4\" stroke=\"#334\" stroke-width=\"1.5\"/><text x=\"60\" y=\"82\" font-size=\"10\" text-anchor=\"middle\" fill=\"#334\">< 20 mm</text></svg>" },
+            { valor: "LR-2 hemangioma", rotulo: "LR-2 · Provável hemangioma (atípico)", ajuda: "Aspecto sugestivo de hemangioma sem todos os critérios típicos (ex.: enchimento incompleto, fase única).", esquema: "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 90\"><rect x=\"4\" y=\"4\" width=\"112\" height=\"82\" rx=\"14\" fill=\"#dfe7f1\" stroke=\"#334\" stroke-width=\"2\"/><circle cx=\"60\" cy=\"40\" r=\"18\" fill=\"#aab6c4\" stroke=\"#334\" stroke-width=\"1.5\"/><g fill=\"#f5f7fa\"><circle cx=\"46\" cy=\"32\" r=\"4\"/><circle cx=\"72\" cy=\"30\" r=\"3.5\"/></g></svg>" },
+            { valor: "LR-2 siderotico", rotulo: "LR-2 · Nódulo siderótico ou regenerativo", ajuda: "Nódulo com hipossinal acentuado em T2*/fora de fase (ferro), sem critério maior, em fígado cirrótico.", esquema: "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 90\"><rect x=\"4\" y=\"4\" width=\"112\" height=\"82\" rx=\"14\" fill=\"#dfe7f1\" stroke=\"#334\" stroke-width=\"2\"/><g fill=\"#3c4656\"><circle cx=\"40\" cy=\"30\" r=\"6\"/><circle cx=\"62\" cy=\"44\" r=\"7\"/><circle cx=\"82\" cy=\"28\" r=\"5\"/><circle cx=\"48\" cy=\"58\" r=\"5\"/></g><text x=\"60\" y=\"82\" font-size=\"10\" text-anchor=\"middle\" fill=\"#334\">T2*</text></svg>" },
+            { valor: "LR-3 sem aphe", rotulo: "LR-3 · < 20 mm sem APHE nem critério maior", ajuda: "Exemplo de LR-3: nódulo < 20 mm sem hiper-realce arterial e sem washout, cápsula ou crescimento limiar.", esquema: "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 90\"><rect x=\"4\" y=\"4\" width=\"112\" height=\"82\" rx=\"14\" fill=\"#dfe7f1\" stroke=\"#334\" stroke-width=\"2\"/><circle cx=\"60\" cy=\"40\" r=\"14\" fill=\"#b9c3cf\" stroke=\"#334\" stroke-width=\"1.5\"/><text x=\"60\" y=\"82\" font-size=\"10\" text-anchor=\"middle\" fill=\"#334\">sem APHE</text></svg>" },
+            { valor: "LR-3 aphe10", rotulo: "LR-3 · APHE < 10 mm sem outro critério", ajuda: "Exemplo de LR-3: hiper-realce arterial não periférico < 10 mm, sem washout, cápsula ou crescimento limiar.", esquema: "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 90\"><rect x=\"4\" y=\"4\" width=\"112\" height=\"82\" rx=\"14\" fill=\"#dfe7f1\" stroke=\"#334\" stroke-width=\"2\"/><circle cx=\"60\" cy=\"40\" r=\"8\" fill=\"#ffffff\" stroke=\"#334\" stroke-width=\"2\"/><text x=\"60\" y=\"82\" font-size=\"10\" text-anchor=\"middle\" fill=\"#334\">APHE < 10 mm</text></svg>" }
           ]
         },
         {
@@ -26158,7 +26205,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
           tipo: "select",
           mostrarSe: { campo: "nobs", em: ["3"] },
           opcoes: [
-            { valor: "", rotulo: "Pelo algoritmo (LR-3/4/5)", ajuda: "Use a tabela diagnóstica (APHE, tamanho e características maiores)." },
+            { valor: "", rotulo: "Pelo algoritmo (LR-3/4/5)", ajuda: "Preencha APHE, tamanho e critérios maiores abaixo. Ao lado há exemplos prontos de LR-1, LR-2 e LR-3 para comparar." },
             { valor: "LR-NC", rotulo: "LR-NC", ajuda: "Não categorizável por degradação ou omissão de fases." },
             {
               valor: "LR-TIV",
@@ -26167,8 +26214,15 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
               esquema: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 90"><rect x="4" y="4" width="112" height="82" rx="14" fill="#dfe7f1" stroke="#334" stroke-width="2"/><path d="M10 40H110" stroke="#334" stroke-width="14"/><path d="M10 40H110" stroke="#dfe7f1" stroke-width="10"/><rect x="40" y="35" width="40" height="10" fill="#f4d9a6" stroke="#334" stroke-width="1.5"/><text x="60" y="82" font-size="11" font-family="sans-serif" text-anchor="middle" fill="#334">veia porta</text></svg>'
             },
             { valor: "LR-M", rotulo: "LR-M", ajuda: "Maligna mas não típica de CHC (achados em alvo ou não em alvo)." },
-            { valor: "LR-1", rotulo: "LR-1", ajuda: "Definitivamente benigna (ex.: cisto, hemangioma típico, pseudolesão perfusional)." },
-            { valor: "LR-2", rotulo: "LR-2", ajuda: "Provavelmente benigna (ex.: nódulo sólido distinto sem características maiores < 20 mm)." }
+            { valor: "LR-1 cisto", rotulo: "LR-1 · Cisto simples", ajuda: "Bem delimitado, conteúdo líquido homogêneo, sem realce; hipersinal acentuado em T2.", esquema: "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 90\"><rect x=\"4\" y=\"4\" width=\"112\" height=\"82\" rx=\"14\" fill=\"#dfe7f1\" stroke=\"#334\" stroke-width=\"2\"/><circle cx=\"60\" cy=\"40\" r=\"20\" fill=\"#5d6b7d\" stroke=\"#334\" stroke-width=\"1.5\"/><text x=\"60\" y=\"82\" font-size=\"10\" text-anchor=\"middle\" fill=\"#334\">sem realce</text></svg>" },
+            { valor: "LR-1 hemangioma", rotulo: "LR-1 · Hemangioma típico", ajuda: "Realce periférico nodular descontínuo na arterial, com enchimento centrípeto progressivo; hipersinal acentuado em T2.", esquema: "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 90\"><rect x=\"4\" y=\"4\" width=\"112\" height=\"82\" rx=\"14\" fill=\"#dfe7f1\" stroke=\"#334\" stroke-width=\"2\"/><circle cx=\"60\" cy=\"40\" r=\"21\" fill=\"#9aa8b8\" stroke=\"#334\" stroke-width=\"1.5\"/><g fill=\"#f5f7fa\"><circle cx=\"42\" cy=\"34\" r=\"5\"/><circle cx=\"52\" cy=\"22\" r=\"4.5\"/><circle cx=\"70\" cy=\"22\" r=\"4\"/><circle cx=\"79\" cy=\"38\" r=\"5\"/><circle cx=\"70\" cy=\"56\" r=\"4.5\"/><circle cx=\"47\" cy=\"53\" r=\"4\"/></g><text x=\"60\" y=\"82\" font-size=\"10\" text-anchor=\"middle\" fill=\"#334\">arterial</text></svg>" },
+            { valor: "LR-1 perfusional", rotulo: "LR-1 · Alteração perfusional", ajuda: "Área em cunha periférica com realce arterial, sem efeito de massa, isoatenuante nas fases tardias.", esquema: "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 90\"><rect x=\"4\" y=\"4\" width=\"112\" height=\"82\" rx=\"14\" fill=\"#dfe7f1\" stroke=\"#334\" stroke-width=\"2\"/><path d=\"M112 14 L60 46 L112 72 Z\" fill=\"#f2d7a6\" stroke=\"#334\" stroke-width=\"1.5\"/><text x=\"60\" y=\"82\" font-size=\"10\" text-anchor=\"middle\" fill=\"#334\">arterial</text></svg>" },
+            { valor: "LR-1 gordura", rotulo: "LR-1 · Gordura focal ou área poupada", ajuda: "Área geográfica sem efeito de massa, vasos atravessando sem distorção; queda de sinal na fase fora de fase (gordura).", esquema: "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 90\"><rect x=\"4\" y=\"4\" width=\"112\" height=\"82\" rx=\"14\" fill=\"#dfe7f1\" stroke=\"#334\" stroke-width=\"2\"/><path d=\"M30 30 Q45 18 62 28 T92 34 Q96 52 78 56 T44 60 Q24 50 30 30Z\" fill=\"#c9d2dc\" stroke=\"#334\" stroke-width=\"1.5\" stroke-dasharray=\"4 3\"/><path d=\"M20 44 H100\" stroke=\"#8a97a6\" stroke-width=\"2\"/><text x=\"60\" y=\"82\" font-size=\"10\" text-anchor=\"middle\" fill=\"#334\">vaso sem desvio</text></svg>" },
+            { valor: "LR-2 nodulo", rotulo: "LR-2 · Nódulo < 20 mm sem critério maior", ajuda: "Nódulo distinto < 20 mm, sem APHE, washout, cápsula ou crescimento limiar, sem características auxiliares de malignidade.", esquema: "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 90\"><rect x=\"4\" y=\"4\" width=\"112\" height=\"82\" rx=\"14\" fill=\"#dfe7f1\" stroke=\"#334\" stroke-width=\"2\"/><circle cx=\"60\" cy=\"40\" r=\"11\" fill=\"#aab6c4\" stroke=\"#334\" stroke-width=\"1.5\"/><text x=\"60\" y=\"82\" font-size=\"10\" text-anchor=\"middle\" fill=\"#334\">< 20 mm</text></svg>" },
+            { valor: "LR-2 hemangioma", rotulo: "LR-2 · Provável hemangioma (atípico)", ajuda: "Aspecto sugestivo de hemangioma sem todos os critérios típicos (ex.: enchimento incompleto, fase única).", esquema: "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 90\"><rect x=\"4\" y=\"4\" width=\"112\" height=\"82\" rx=\"14\" fill=\"#dfe7f1\" stroke=\"#334\" stroke-width=\"2\"/><circle cx=\"60\" cy=\"40\" r=\"18\" fill=\"#aab6c4\" stroke=\"#334\" stroke-width=\"1.5\"/><g fill=\"#f5f7fa\"><circle cx=\"46\" cy=\"32\" r=\"4\"/><circle cx=\"72\" cy=\"30\" r=\"3.5\"/></g></svg>" },
+            { valor: "LR-2 siderotico", rotulo: "LR-2 · Nódulo siderótico ou regenerativo", ajuda: "Nódulo com hipossinal acentuado em T2*/fora de fase (ferro), sem critério maior, em fígado cirrótico.", esquema: "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 90\"><rect x=\"4\" y=\"4\" width=\"112\" height=\"82\" rx=\"14\" fill=\"#dfe7f1\" stroke=\"#334\" stroke-width=\"2\"/><g fill=\"#3c4656\"><circle cx=\"40\" cy=\"30\" r=\"6\"/><circle cx=\"62\" cy=\"44\" r=\"7\"/><circle cx=\"82\" cy=\"28\" r=\"5\"/><circle cx=\"48\" cy=\"58\" r=\"5\"/></g><text x=\"60\" y=\"82\" font-size=\"10\" text-anchor=\"middle\" fill=\"#334\">T2*</text></svg>" },
+            { valor: "LR-3 sem aphe", rotulo: "LR-3 · < 20 mm sem APHE nem critério maior", ajuda: "Exemplo de LR-3: nódulo < 20 mm sem hiper-realce arterial e sem washout, cápsula ou crescimento limiar.", esquema: "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 90\"><rect x=\"4\" y=\"4\" width=\"112\" height=\"82\" rx=\"14\" fill=\"#dfe7f1\" stroke=\"#334\" stroke-width=\"2\"/><circle cx=\"60\" cy=\"40\" r=\"14\" fill=\"#b9c3cf\" stroke=\"#334\" stroke-width=\"1.5\"/><text x=\"60\" y=\"82\" font-size=\"10\" text-anchor=\"middle\" fill=\"#334\">sem APHE</text></svg>" },
+            { valor: "LR-3 aphe10", rotulo: "LR-3 · APHE < 10 mm sem outro critério", ajuda: "Exemplo de LR-3: hiper-realce arterial não periférico < 10 mm, sem washout, cápsula ou crescimento limiar.", esquema: "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 90\"><rect x=\"4\" y=\"4\" width=\"112\" height=\"82\" rx=\"14\" fill=\"#dfe7f1\" stroke=\"#334\" stroke-width=\"2\"/><circle cx=\"60\" cy=\"40\" r=\"8\" fill=\"#ffffff\" stroke=\"#334\" stroke-width=\"2\"/><text x=\"60\" y=\"82\" font-size=\"10\" text-anchor=\"middle\" fill=\"#334\">APHE < 10 mm</text></svg>" }
           ]
         },
         {
@@ -26541,8 +26595,9 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
         { quando: { campo: "o1_cat", igual: "LR-NC" }, resultado: "LR-NC" },
         { quando: { campo: "o1_cat", igual: "LR-TIV" }, resultado: "LR-TIV" },
         { quando: { campo: "o1_cat", igual: "LR-M" }, resultado: "LR-M" },
-        { quando: { campo: "o1_cat", igual: "LR-1" }, resultado: "LR-1" },
-        { quando: { campo: "o1_cat", igual: "LR-2" }, resultado: "LR-2" },
+        { quando: { campo: "o1_cat", em: ["LR-1 cisto", "LR-1 hemangioma", "LR-1 perfusional", "LR-1 gordura"] }, resultado: "LR-1" },
+        { quando: { campo: "o1_cat", em: ["LR-2 nodulo", "LR-2 hemangioma", "LR-2 siderotico"] }, resultado: "LR-2" },
+        { quando: { campo: "o1_cat", em: ["LR-3 sem aphe", "LR-3 aphe10"] }, resultado: "LR-3" },
         {
           quando: {
             algum: [
@@ -26563,10 +26618,19 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
       id: "o1_txt",
       tipo: "regras",
       regras: [
-        { quando: { campo: "o1_cls", igual: "LR-1" }, resultado: "definitivamente benigna (LI-RADS 1)" },
-        { quando: { campo: "o1_cls", igual: "LR-2" }, resultado: "provavelmente benigna (LI-RADS 2)" },
-        { quando: { campo: "o1_cls", igual: "LR-3" }, resultado: "com probabilidade intermediária de malignidade (LI-RADS 3)" },
-        { quando: { campo: "o1_cls", igual: "LR-4" }, resultado: "provavelmente carcinoma hepatocelular (LI-RADS 4)" },
+        { quando: { campo: "o1_cat", igual: "LR-1 cisto" }, resultado: "compatível com cisto simples (LI-RADS 1)" },
+        { quando: { campo: "o1_cat", igual: "LR-1 hemangioma" }, resultado: "compatível com hemangioma (LI-RADS 1)" },
+        { quando: { campo: "o1_cat", igual: "LR-1 perfusional" }, resultado: "compatível com alteração perfusional (LI-RADS 1)" },
+        { quando: { campo: "o1_cat", igual: "LR-1 gordura" }, resultado: "compatível com depósito focal de gordura / área poupada (LI-RADS 1)" },
+        { quando: { campo: "o1_cat", igual: "LR-2 nodulo" }, resultado: "caracterizado como LI-RADS 2" },
+        { quando: { campo: "o1_cat", igual: "LR-2 hemangioma" }, resultado: "caracterizado como LI-RADS 2, provavelmente hemangioma" },
+        { quando: { campo: "o1_cat", igual: "LR-2 siderotico" }, resultado: "caracterizado como LI-RADS 2" },
+        { quando: { campo: "o1_cat", igual: "LR-3 sem aphe" }, resultado: "caracterizado como LI-RADS 3" },
+        { quando: { campo: "o1_cat", igual: "LR-3 aphe10" }, resultado: "caracterizado como LI-RADS 3" },
+        { quando: { campo: "o1_cls", igual: "LR-1" }, resultado: "caracterizado como LI-RADS 1" },
+        { quando: { campo: "o1_cls", igual: "LR-2" }, resultado: "caracterizado como LI-RADS 2" },
+        { quando: { campo: "o1_cls", igual: "LR-3" }, resultado: "caracterizado como LI-RADS 3" },
+        { quando: { campo: "o1_cls", igual: "LR-4" }, resultado: "caracterizado como LI-RADS 4" },
         { quando: { campo: "o1_cls", igual: "LR-5" }, resultado: "com características de carcinoma hepatocelular (LI-RADS 5)" },
         { quando: { campo: "o1_cls", igual: "LR-M" }, resultado: "com características de malignidade não específicas de carcinoma hepatocelular (LI-RADS LR-M)" },
         { quando: { campo: "o1_cls", igual: "LR-NC" }, resultado: "não categorizável por limitação técnica (LI-RADS LR-NC)" }
@@ -26654,8 +26718,9 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
         { quando: { campo: "o2_cat", igual: "LR-NC" }, resultado: "LR-NC" },
         { quando: { campo: "o2_cat", igual: "LR-TIV" }, resultado: "LR-TIV" },
         { quando: { campo: "o2_cat", igual: "LR-M" }, resultado: "LR-M" },
-        { quando: { campo: "o2_cat", igual: "LR-1" }, resultado: "LR-1" },
-        { quando: { campo: "o2_cat", igual: "LR-2" }, resultado: "LR-2" },
+        { quando: { campo: "o2_cat", em: ["LR-1 cisto", "LR-1 hemangioma", "LR-1 perfusional", "LR-1 gordura"] }, resultado: "LR-1" },
+        { quando: { campo: "o2_cat", em: ["LR-2 nodulo", "LR-2 hemangioma", "LR-2 siderotico"] }, resultado: "LR-2" },
+        { quando: { campo: "o2_cat", em: ["LR-3 sem aphe", "LR-3 aphe10"] }, resultado: "LR-3" },
         {
           quando: {
             algum: [
@@ -26676,10 +26741,19 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
       id: "o2_txt",
       tipo: "regras",
       regras: [
-        { quando: { campo: "o2_cls", igual: "LR-1" }, resultado: "definitivamente benigna (LI-RADS 1)" },
-        { quando: { campo: "o2_cls", igual: "LR-2" }, resultado: "provavelmente benigna (LI-RADS 2)" },
-        { quando: { campo: "o2_cls", igual: "LR-3" }, resultado: "com probabilidade intermediária de malignidade (LI-RADS 3)" },
-        { quando: { campo: "o2_cls", igual: "LR-4" }, resultado: "provavelmente carcinoma hepatocelular (LI-RADS 4)" },
+        { quando: { campo: "o2_cat", igual: "LR-1 cisto" }, resultado: "compatível com cisto simples (LI-RADS 1)" },
+        { quando: { campo: "o2_cat", igual: "LR-1 hemangioma" }, resultado: "compatível com hemangioma (LI-RADS 1)" },
+        { quando: { campo: "o2_cat", igual: "LR-1 perfusional" }, resultado: "compatível com alteração perfusional (LI-RADS 1)" },
+        { quando: { campo: "o2_cat", igual: "LR-1 gordura" }, resultado: "compatível com depósito focal de gordura / área poupada (LI-RADS 1)" },
+        { quando: { campo: "o2_cat", igual: "LR-2 nodulo" }, resultado: "caracterizado como LI-RADS 2" },
+        { quando: { campo: "o2_cat", igual: "LR-2 hemangioma" }, resultado: "caracterizado como LI-RADS 2, provavelmente hemangioma" },
+        { quando: { campo: "o2_cat", igual: "LR-2 siderotico" }, resultado: "caracterizado como LI-RADS 2" },
+        { quando: { campo: "o2_cat", igual: "LR-3 sem aphe" }, resultado: "caracterizado como LI-RADS 3" },
+        { quando: { campo: "o2_cat", igual: "LR-3 aphe10" }, resultado: "caracterizado como LI-RADS 3" },
+        { quando: { campo: "o2_cls", igual: "LR-1" }, resultado: "caracterizado como LI-RADS 1" },
+        { quando: { campo: "o2_cls", igual: "LR-2" }, resultado: "caracterizado como LI-RADS 2" },
+        { quando: { campo: "o2_cls", igual: "LR-3" }, resultado: "caracterizado como LI-RADS 3" },
+        { quando: { campo: "o2_cls", igual: "LR-4" }, resultado: "caracterizado como LI-RADS 4" },
         { quando: { campo: "o2_cls", igual: "LR-5" }, resultado: "com características de carcinoma hepatocelular (LI-RADS 5)" },
         { quando: { campo: "o2_cls", igual: "LR-M" }, resultado: "com características de malignidade não específicas de carcinoma hepatocelular (LI-RADS LR-M)" },
         { quando: { campo: "o2_cls", igual: "LR-NC" }, resultado: "não categorizável por limitação técnica (LI-RADS LR-NC)" }
@@ -26767,8 +26841,9 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
         { quando: { campo: "o3_cat", igual: "LR-NC" }, resultado: "LR-NC" },
         { quando: { campo: "o3_cat", igual: "LR-TIV" }, resultado: "LR-TIV" },
         { quando: { campo: "o3_cat", igual: "LR-M" }, resultado: "LR-M" },
-        { quando: { campo: "o3_cat", igual: "LR-1" }, resultado: "LR-1" },
-        { quando: { campo: "o3_cat", igual: "LR-2" }, resultado: "LR-2" },
+        { quando: { campo: "o3_cat", em: ["LR-1 cisto", "LR-1 hemangioma", "LR-1 perfusional", "LR-1 gordura"] }, resultado: "LR-1" },
+        { quando: { campo: "o3_cat", em: ["LR-2 nodulo", "LR-2 hemangioma", "LR-2 siderotico"] }, resultado: "LR-2" },
+        { quando: { campo: "o3_cat", em: ["LR-3 sem aphe", "LR-3 aphe10"] }, resultado: "LR-3" },
         {
           quando: {
             algum: [
@@ -26789,10 +26864,19 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
       id: "o3_txt",
       tipo: "regras",
       regras: [
-        { quando: { campo: "o3_cls", igual: "LR-1" }, resultado: "definitivamente benigna (LI-RADS 1)" },
-        { quando: { campo: "o3_cls", igual: "LR-2" }, resultado: "provavelmente benigna (LI-RADS 2)" },
-        { quando: { campo: "o3_cls", igual: "LR-3" }, resultado: "com probabilidade intermediária de malignidade (LI-RADS 3)" },
-        { quando: { campo: "o3_cls", igual: "LR-4" }, resultado: "provavelmente carcinoma hepatocelular (LI-RADS 4)" },
+        { quando: { campo: "o3_cat", igual: "LR-1 cisto" }, resultado: "compatível com cisto simples (LI-RADS 1)" },
+        { quando: { campo: "o3_cat", igual: "LR-1 hemangioma" }, resultado: "compatível com hemangioma (LI-RADS 1)" },
+        { quando: { campo: "o3_cat", igual: "LR-1 perfusional" }, resultado: "compatível com alteração perfusional (LI-RADS 1)" },
+        { quando: { campo: "o3_cat", igual: "LR-1 gordura" }, resultado: "compatível com depósito focal de gordura / área poupada (LI-RADS 1)" },
+        { quando: { campo: "o3_cat", igual: "LR-2 nodulo" }, resultado: "caracterizado como LI-RADS 2" },
+        { quando: { campo: "o3_cat", igual: "LR-2 hemangioma" }, resultado: "caracterizado como LI-RADS 2, provavelmente hemangioma" },
+        { quando: { campo: "o3_cat", igual: "LR-2 siderotico" }, resultado: "caracterizado como LI-RADS 2" },
+        { quando: { campo: "o3_cat", igual: "LR-3 sem aphe" }, resultado: "caracterizado como LI-RADS 3" },
+        { quando: { campo: "o3_cat", igual: "LR-3 aphe10" }, resultado: "caracterizado como LI-RADS 3" },
+        { quando: { campo: "o3_cls", igual: "LR-1" }, resultado: "caracterizado como LI-RADS 1" },
+        { quando: { campo: "o3_cls", igual: "LR-2" }, resultado: "caracterizado como LI-RADS 2" },
+        { quando: { campo: "o3_cls", igual: "LR-3" }, resultado: "caracterizado como LI-RADS 3" },
+        { quando: { campo: "o3_cls", igual: "LR-4" }, resultado: "caracterizado como LI-RADS 4" },
         { quando: { campo: "o3_cls", igual: "LR-5" }, resultado: "com características de carcinoma hepatocelular (LI-RADS 5)" },
         { quando: { campo: "o3_cls", igual: "LR-M" }, resultado: "com características de malignidade não específicas de carcinoma hepatocelular (LI-RADS LR-M)" },
         { quando: { campo: "o3_cls", igual: "LR-NC" }, resultado: "não categorizável por limitação técnica (LI-RADS LR-NC)" }
@@ -27055,7 +27139,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
         conduta: true
       },
       espera: { o1_cls: "LR-5", o2_cls: "LR-3", pior: "LR-5" },
-      contem: "Nódulo hepático no segmento VII, com características de carcinoma hepatocelular (LI-RADS 5).\nNódulo hepático no segmento III, com probabilidade intermediária de malignidade (LI-RADS 3)."
+      contem: "Nódulo hepático no segmento VII, com características de carcinoma hepatocelular (LI-RADS 5).\nNódulo hepático no segmento III, caracterizado como LI-RADS 3."
     },
     { entrada: { nobs: "1", o2_aphe: "hiper-realce arterial não periférico", o2_tam: 30, o2_wash: "washout não periférico" }, espera: { o2_cls: "", pior: "" } },
     { entrada: { nobs: "nenhuma", conduta: true }, espera: { rec: "retorno ao rastreamento em 6 meses" }, contem: "Ausência de observações hepáticas focais (LI-RADS)." },
@@ -27210,11 +27294,11 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
   conclusao: [
     { modelo: "{{dxc}} {{seg}}.", quando: { todos: [{ campo: "num", igual: "única" }, { campo: "seg", diferente: "no parênquima hepático" }, { campo: "dx", diferente: "hamartomas" }] } },
     { modelo: "{{dxc}}.", quando: { algum: [{ campo: "num", igual: "múltiplas" }, { campo: "seg", igual: "no parênquima hepático" }, { campo: "dx", igual: "hamartomas" }] } },
-    { modelo: "Pequena imagem hipodensa hepática, pequena demais para caracterização (ACR 2017: {{faixa}}, {{classe}}).", quando: { campo: "carac", igual: "pequena" } },
-    { modelo: "Nódulo hepático hipervascular indeterminado (ACR 2017: {{faixa}}, {{classe}}).", quando: { campo: "carac", igual: "flash" } },
-    { modelo: "Lesão hepática com características suspeitas (ACR 2017: {{faixa}}, {{classe}}).", quando: { campo: "carac", igual: "suspeita" } },
-    { modelo: "Lesão hepática indeterminada (ACR 2017: {{faixa}}, {{classe}}).", quando: { nao: { campo: "carac", preenchido: true } } },
-    { modelo: "Recomendação (ACR 2017): {{rec}}.", quando: { campo: "conduta", igual: true } }
+    { modelo: "Pequena imagem hipodensa hepática, pequena demais para caracterização.", quando: { campo: "carac", igual: "pequena" } },
+    { modelo: "Nódulo hepático hipervascular indeterminado.", quando: { campo: "carac", igual: "flash" } },
+    { modelo: "Lesão hepática com características suspeitas.", quando: { campo: "carac", igual: "suspeita" } },
+    { modelo: "Lesão hepática indeterminada.", quando: { nao: { campo: "carac", preenchido: true } } },
+    { modelo: "Recomendação (ACR 2017, {{faixa}}, {{classe}}): {{rec}}.", quando: { campo: "conduta", igual: true } }
   ],
   resumo: [
     { titulo: "Quando usar", itens: [
@@ -27244,7 +27328,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
   casos: [
     { entrada: { risco: "baixo", tam: 6, carac: "pequena", seg: "no segmento VII" }, espera: { faixa: "menor que 10 mm", rec: "sem necessidade de investigação adicional (provavelmente benigna)" },
       contem: "Pequena imagem hipodensa no segmento VII, medindo 6 mm, de difícil caracterização devido às reduzidas dimensões." },
-    { entrada: { risco: "alto", tam: 8, carac: "pequena", conduta: true }, espera: { rec: "RM em 3 a 6 meses para caracterização e avaliação de crescimento (TC é aceitável se já houver seguimento oncológico programado)" }, contem: "(ACR 2017: menor que 10 mm, alto risco)." },
+    { entrada: { risco: "alto", tam: 8, carac: "pequena", conduta: true }, espera: { rec: "RM em 3 a 6 meses para caracterização e avaliação de crescimento (TC é aceitável se já houver seguimento oncológico programado)" }, contem: "Recomendação (ACR 2017, menor que 10 mm, alto risco):" },
     { entrada: { risco: "baixo", tam: 12, carac: "flash" }, espera: { faixa: "10 a 14 mm", rec: "sem necessidade de investigação adicional (hiper-realce arterial homogêneo menor que 15 mm em baixo risco costuma ser benigno)" } },
     { entrada: { risco: "baixo", tam: 15, carac: "flash" }, espera: { faixa: "15 mm ou mais", rec: "RM com contraste" } },
     { entrada: { risco: "alto", tam: 12, carac: "flash" }, espera: { rec: "RM com contraste" } },
