@@ -1,4 +1,4 @@
-window.__SITE_VERSION__ = "166ca42 · 11/12 16:41";
+window.__SITE_VERSION__ = "dabef34 · 11/12 17:02";
 /* ============ FORMATAÇÃO ============ */
 const FORMAT = {
   font: "Arial", size: "11pt",
@@ -14219,6 +14219,14 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     document.body.append(dialog);
     setView("lista");
   }
+  api.isInlineOpen = () => !!(dialog && dialog.open && closeOnInsert);
+  api.submitInline = () => {
+    if (insert && !insert.disabled) {
+      insert.click();
+      return true;
+    }
+    return false;
+  };
   api.openById = async (id, anchorBlock) => {
     if (anchorBlock && sheet.contains(anchorBlock)) {
       const r = document.createRange();
@@ -14232,7 +14240,14 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     const ficha = (globalThis.tutuCalcs || []).find(f => f && f.id === id);
     if (!ficha) return false;
     closeOnInsert = true;
+    dialog.classList.add("leorad-inline-dock");
     setView("ficha");
+    if (anchorBlock) {
+      const br = anchorBlock.getBoundingClientRect();
+      const top = Math.min(innerHeight - 280, Math.max(90, br.bottom + 8));
+      dialog.style.top = top + "px";
+      dialog.style.maxHeight = Math.max(240, innerHeight - top - 16) + "px";
+    }
     if (!dialog.open) dialog.show();
     request++;
     current = ficha; result = null; form.replaceChildren(); preview.textContent = "";
@@ -14250,11 +14265,23 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
       renderFields(section.campos || [], state, box, () => active(allFields, state));
     }
     refresh();
-    setTimeout(() => getFormFocusTargets()[0]?.focus(), 20);
+    // Mantém o cursor na linha em que o médico já estava digitando/falando
+    if (anchorBlock && sheet.contains(anchorBlock)) {
+      const r = document.createRange();
+      r.setStart(anchorBlock, anchorBlock.childNodes.length); r.collapse(true);
+      const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+      sheetRange = r.cloneRange();
+      sheet.focus({ preventScroll: true });
+    }
     return true;
   };
   api.open = async () => {
     closeOnInsert = false;
+    if (dialog) {
+      dialog.classList.remove("leorad-inline-dock");
+      dialog.style.top = "";
+      dialog.style.maxHeight = "";
+    }
     const sel = getSelection();
     savedRange = sel.rangeCount && sheet.contains(sel.getRangeAt(0).commonAncestorContainer) ? sel.getRangeAt(0).cloneRange() : null;
     if (!dialog) init();
@@ -19223,6 +19250,13 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
 
   if (ehPacs) {
     document.title = "Laudos PACS";
+    const topActions = document.querySelector(".v2-top-actions");
+    if (topActions && !$("pacsMinBtn")) {
+      const minBtn = ui.button("—", () => {
+        fetch(PONTE + "/pacs/esconder", { method: "POST", headers: { "X-Tutu": "1" } }).catch(() => {});
+      }, { id: "pacsMinBtn", title: "Minimizar painel (Alt+L)", "aria-label": "Minimizar painel" });
+      topActions.append(minBtn);
+    }
     ui.ready.then(() => {
       document.title = "Laudos PACS";
       ui.app.classList.remove("compact");
@@ -23855,13 +23889,22 @@ Responda APENAS com um JSON válido (sem markdown):
       limparBlocoAtivo();
       return;
     }
-    if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.altKey && estadoAtivo) {
-      const b = blocoDoCursor();
-      if (b && b === estadoAtivo.bloco) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        executarAvaliacaoAtiva(true);
-        return;
+    if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.altKey) {
+      if (root.leoradEstruturados?.isInlineOpen?.() && sheetEl.contains(document.activeElement)) {
+        if (root.leoradEstruturados.submitInline()) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          return;
+        }
+      }
+      if (estadoAtivo) {
+        const b = blocoDoCursor();
+        if (b && b === estadoAtivo.bloco) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          executarAvaliacaoAtiva(true);
+          return;
+        }
       }
     }
     if (e.ctrlKey && e.shiftKey && (e.code === "KeyC" || (e.key || "").toLowerCase() === "c")) {

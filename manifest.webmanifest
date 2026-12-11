@@ -6,8 +6,8 @@
   "start_url": "./?app=1",
   "scope": "./",
   "display": "standalone",
-  "theme_color": "#efe7da",
-  "background_color": "#efe7da",
+  "theme_color": "#f7f6f2",
+  "background_color": "#f7f6f2",
   "icons": [
     {
       "src": "icones/laudos-192.png",
