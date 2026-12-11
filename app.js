@@ -1,4 +1,4 @@
-window.__SITE_VERSION__ = "45162e4 · 11/12 15:30";
+window.__SITE_VERSION__ = "197a195 · 11/12 15:46";
 /* ============ FORMATAÇÃO ============ */
 const FORMAT = {
   font: "Arial", size: "11pt",
@@ -17028,6 +17028,8 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
   const modeloAudioSel = preencherSelect(el("select", { id: "nuvemModeloAudio", class: "field", "aria-label": "Modelo para Áudio" }), MODELO_OPCOES);
   const modeloConversaSel = preencherSelect(el("select", { id: "nuvemModeloConversa", class: "field", "aria-label": "Modelo para Conversar" }), MODELO_OPCOES);
   const thinkingSel = preencherSelect(el("select", { id: "nuvemThinking", class: "field", "aria-label": "Raciocínio Gemini" }), THINKING_OPCOES);
+  const modeloCalcSel = preencherSelect(el("select", { id: "nuvemModeloCalc", class: "field", "aria-label": "Modelo para Calculadoras" }), MODELO_OPCOES);
+  const thinkingCalcSel = preencherSelect(el("select", { id: "nuvemThinkingCalc", class: "field", "aria-label": "Intensidade para Calculadoras" }), THINKING_OPCOES);
   const vozMotorSel = preencherSelect(el("select", { id: "nuvemVozMotor", class: "field", "aria-label": "Reconhecimento de voz (Áudio / Conversar)" }), VOZ_MOTOR_OPCOES);
   const vozModoSel = preencherSelect(el("select", { id: "nuvemVozModo", class: "field", "aria-label": "Estilo da transcrição Gemini" }), VOZ_MODO_OPCOES);
 
@@ -17038,6 +17040,8 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     campo("Modelo para Áudio", modeloAudioSel),
     campo("Modelo para Conversar", modeloConversaSel),
     campo("Raciocínio Gemini", thinkingSel),
+    campo("Modelo para Calculadoras", modeloCalcSel),
+    campo("Intensidade para Calculadoras", thinkingCalcSel),
     campo("Reconhecimento de voz (Áudio / Conversar)", vozMotorSel),
     campo("Estilo da transcrição Gemini", vozModoSel)
   );
@@ -17055,6 +17059,8 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     modeloAudioSel.value = st.modeloAudio || "gemini-4-hydrogen";
     modeloConversaSel.value = st.modeloConversa || "gemini-4-hydrogen";
     thinkingSel.value = st.thinking || "low";
+    modeloCalcSel.value = st.modeloCalc || "gemini-3.8-flash";
+    thinkingCalcSel.value = st.thinkingCalc || "low";
     vozMotorSel.value = st.vozMotor || "gemini";
     vozModoSel.value = st.vozModo || "smart";
     statusEl.dataset.ativo = st.configurada ? "1" : "0";
@@ -17072,6 +17078,8 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
       modeloAudio: modeloAudioSel.value,
       modeloConversa: modeloConversaSel.value,
       thinking: thinkingSel.value,
+      modeloCalc: modeloCalcSel.value,
+      thinkingCalc: thinkingCalcSel.value,
       vozMotor: vozMotorSel.value,
       vozModo: vozModoSel.value
     });
@@ -19146,8 +19154,11 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
   }
 
   if (ehPacs) {
+    document.title = "Laudos PACS";
     ui.ready.then(() => {
-      ui.app.classList.add("compact");
+      document.title = "Laudos PACS";
+      ui.app.classList.remove("compact");
+      ui.app.classList.add("pacs-panel");
       if (!ui.app.classList.contains("left-mini")) ui.toggleLeft();
       if (!ui.app.classList.contains("right-mini")) ui.toggleRight();
       aplicarPerfilPacs("ecomax", false);
@@ -22813,7 +22824,8 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
   ]
 });
 
-/* Calculadoras inteligentes inline na folha: gatilho por autotexto/atalho, Enter avalia e preenche Achados + Conclusão. */
+/* Calculadoras inteligentes inline na folha: gatilho *, painel interativo de tópicos abaixo da linha,
+   avaliação por IA Gemini (com fallback local determinístico) e preenchimento automático de Achados + Conclusão. */
 (function (root) {
   "use strict";
 
@@ -22823,10 +22835,38 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     fleischner: "Fleischner 2017",
     tirads: "ACR TI-RADS",
     washout: "Washout Adrenal",
+    adrenal: "Nódulo Adrenal",
     aorta: "Aneurisma de Aorta (SVS)",
     abc2: "Hematoma ABC/2",
-    tep: "TEP · Relação VD/VE"
+    tep: "TEP · Relação VD/VE",
+    esteatose: "Esteatose Hepática",
+    osso: "Densidade Óssea L1"
   };
+
+  const EXTRAS_CLASSICAS = [
+    {
+      id: "aorta", titulo: "Aneurisma de Aorta Abdominal (SVS)", grupo: "Vascular", palavras: "aorta aneurisma diametro svs",
+      secoes: [{ titulo: "Parâmetros", campos: [
+        { id: "diam", rotulo: "Diâmetro máximo (cm)", tipo: "numero", unidade: "cm" },
+        { id: "seg", rotulo: "Segmento", tipo: "select", opcoes: [{ valor: "infrarrenal", rotulo: "Infrarrenal" }, { valor: "justarrenal", rotulo: "Justarrenal" }, { valor: "suprarrenal", rotulo: "Suprarrenal" }] },
+        { id: "sexo", rotulo: "Sexo feminino (limiar 5,0 cm)", tipo: "check" }
+      ] }]
+    },
+    {
+      id: "abc2", titulo: "Hematoma Intraparenquimatoso (ABC/2)", grupo: "Neuro", palavras: "abc2 hematoma volume avc hemorragia",
+      secoes: [{ titulo: "Medidas", campos: [
+        { id: "medidas", rotulo: "Medidas A x B x C (cm)", tipo: "texto" },
+        { id: "loc", rotulo: "Localização", tipo: "texto" }
+      ] }]
+    },
+    {
+      id: "tep", titulo: "TEP · Relação VD/VE", grupo: "Tórax", palavras: "tep vd ve ventriculo embolia pulmonar sobrecarga",
+      secoes: [{ titulo: "Diâmetros", campos: [
+        { id: "vd", rotulo: "VD (mm)", tipo: "numero", unidade: "mm" },
+        { id: "ve", rotulo: "VE (mm)", tipo: "numero", unidade: "mm" }
+      ] }]
+    }
+  ];
 
   function fold(s) {
     return String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
@@ -22857,21 +22897,71 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     if (!m) return null;
     const tok = m[1].replace(/[^a-z0-9]/g, "");
     const mapa = {
-      lirads: "lirads",
-      bosniak: "bosniak",
-      tirads: "tirads",
-      fleischner: "fleischner",
-      washout: "washout",
-      adrenal: "washout",
-      aorta: "aorta",
-      abc2: "abc2",
-      hematoma: "abc2",
-      tep: "tep"
+      lirads: "lirads", bosniak: "bosniak", tirads: "tirads", fleischner: "fleischner",
+      washout: "washout", adrenal: "washout", aorta: "aorta", abc2: "abc2", hematoma: "abc2", tep: "tep"
     };
     const tipo = mapa[tok];
     if (!tipo) return null;
     const resto = raw.slice(m[0].length).trim();
-    return { tipo, resto };
+    return { tipo, resto, gatilhoLen: m[0].length };
+  }
+
+  function detectarAsterisco(texto) {
+    const raw = String(texto || "").replace(/\u00a0/g, " ");
+    const m = raw.match(/^\s*\*([^\r\n]{0,40})$/);
+    if (!m) return null;
+    return { query: m[1].trim() };
+  }
+
+  function catalogoCalculadoras(listaTutu) {
+    const out = [];
+    const vistos = new Set();
+    for (const f of (Array.isArray(listaTutu) ? listaTutu : [])) {
+      if (!f || !f.id) continue;
+      vistos.add(f.id);
+      out.push({
+        id: f.id,
+        titulo: f.titulo || NOMES[f.id] || f.id,
+        grupo: f.grupo || "Geral",
+        palavras: f.palavras || "",
+        ficha: f
+      });
+    }
+    for (const f of EXTRAS_CLASSICAS) {
+      if (vistos.has(f.id)) continue;
+      vistos.add(f.id);
+      out.push({ id: f.id, titulo: f.titulo, grupo: f.grupo, palavras: f.palavras, ficha: f });
+    }
+    return out;
+  }
+
+  const PRIORIDADE = ["lirads", "tirads", "bosniak", "fleischner", "pirads", "adrenal", "lungrads", "orads-us", "aorta", "abc2", "tep", "aspects"];
+  function filtrarCalculadoras(catalogo, query, limite = 10) {
+    const q = fold(query).trim();
+    if (!q) {
+      return [...catalogo].sort((a, b) => {
+        const ia = PRIORIDADE.indexOf(a.id), ib = PRIORIDADE.indexOf(b.id);
+        if (ia >= 0 && ib >= 0) return ia - ib;
+        if (ia >= 0) return -1;
+        if (ib >= 0) return 1;
+        return a.titulo.localeCompare(b.titulo, "pt-BR");
+      }).slice(0, limite);
+    }
+    const toks = q.split(/\s+/).filter(Boolean);
+    const scored = [];
+    for (const item of catalogo) {
+      const idF = fold(item.id), titF = fold(item.titulo), palF = fold(item.palavras + " " + item.grupo);
+      const tudo = idF + " " + titF + " " + palF;
+      if (!toks.every(t => tudo.includes(t))) continue;
+      let sc = 1;
+      if (idF === q) sc += 100;
+      else if (idF.startsWith(q)) sc += 60;
+      else if (titF.startsWith(q)) sc += 40;
+      else if (titF.includes(q)) sc += 20;
+      scored.push({ item, sc });
+    }
+    scored.sort((a, b) => b.sc - a.sc || a.item.titulo.localeCompare(b.item.titulo, "pt-BR"));
+    return scored.slice(0, limite).map(s => s.item);
   }
 
   function extrairTamanhoMm(f) {
@@ -22945,7 +23035,6 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
       }
     }
 
-    // Auxiliares nunca elevam para LR-5
     if (!tiv.sim && !lrm.sim && !incertoTamanho) {
       if (auxMalig > 0 && auxBenign === 0 && cat === "LR-3") cat = "LR-4";
       else if (auxBenign > 0 && auxMalig === 0 && cat === "LR-4") cat = "LR-3";
@@ -22967,18 +23056,9 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     const fraseAchado = `Nódulo hepático${locStr}${tamStr}${feats.length ? ", apresentando " + feats.join(", ") : ""} (${cat}).`;
     const fraseConclusao = `Nódulo hepático${locStr}${tamStr}, compatível com categoria ${cat} (LI-RADS v2018).`;
 
-    const faltando = [];
-    const podeMudar = [];
-    const chips = [];
-
-    if (!seg) {
-      faltando.push("Segmento hepático (I–VIII).");
-      chips.push({ label: "+ Segmento", add: "no segmento " });
-    }
-    if (mm === null) {
-      faltando.push("Diâmetro da lesão (corte de 10 mm e 20 mm define LR-3/4/5).");
-      chips.push({ label: "+ Medida (mm)", add: "medindo 15 mm" });
-    }
+    const faltando = [], podeMudar = [], chips = [];
+    if (!seg) { faltando.push("Segmento hepático (I–VIII)."); chips.push({ label: "+ Segmento", add: "no segmento " }); }
+    if (mm === null) { faltando.push("Diâmetro da lesão (corte de 10 mm e 20 mm define LR-3/4/5)."); chips.push({ label: "+ Medida (mm)", add: "medindo 15 mm" }); }
     if (!aphe.sim && !aphe.nao && !tiv.sim && !lrm.sim) {
       faltando.push("Comportamento na fase arterial (APHE).");
       podeMudar.push("Hiper-realce arterial (APHE) pode elevar a categoria para LR-4 ou LR-5.");
@@ -23003,18 +23083,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
       faltando.push("Citar ausência de trombo tumoral vascular (exclui LR-TIV).");
       chips.push({ label: "+ Sem trombo tumoral", add: "sem trombo tumoral" });
     }
-
-    return {
-      tipo: "lirads",
-      nome: NOMES.lirads,
-      categoria: cat,
-      fraseAchado,
-      fraseConclusao,
-      detectados: feats,
-      faltando,
-      podeMudar,
-      chips
-    };
+    return { tipo: "lirads", nome: NOMES.lirads, categoria: cat, fraseAchado, fraseConclusao, faltando, podeMudar, chips };
   }
 
   function avaliarBosniak(texto) {
@@ -23043,9 +23112,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     const fraseAchado = `Formação cística${ladoStr}${tamStr}, classificada como ${cat}.`;
     const fraseConclusao = `Cisto${lado ? " no rim " + lado : " renal"} ${cat} (classificação de Bosniak v2019).`;
 
-    const faltando = [];
-    const podeMudar = [];
-    const chips = [];
+    const faltando = [], podeMudar = [], chips = [];
     if (!lado) { faltando.push("Lateralidade (rim direito/esquerdo)."); chips.push({ label: "+ Rim direito", add: "rim direito" }); chips.push({ label: "+ Rim esquerdo", add: "rim esquerdo" }); }
     if (mm === null) { faltando.push("Dimensão do cisto."); chips.push({ label: "+ Medida", add: "medindo 2,5 cm" }); }
     if (!realce.sim && !realce.nao) {
@@ -23054,7 +23121,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
       chips.push({ label: "+ Sem realce", add: "sem realce pós-contraste" });
       chips.push({ label: "+ Nódulo com realce", add: "com nódulo mural com realce" });
     }
-    return { tipo: "bosniak", nome: NOMES.bosniak, categoria: cat, fraseAchado, fraseConclusao, detectados: [], faltando, podeMudar, chips };
+    return { tipo: "bosniak", nome: NOMES.bosniak, categoria: cat, fraseAchado, fraseConclusao, faltando, podeMudar, chips };
   }
 
   function avaliarFleischner(texto) {
@@ -23104,7 +23171,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
       faltando.push("Tamanho do componente sólido.");
       chips.push({ label: "+ Componente sólido 4 mm", add: "componente sólido de 4 mm" });
     }
-    return { tipo: "fleischner", nome: NOMES.fleischner, categoria: tipoLbl, fraseAchado, fraseConclusao, detectados: [], faltando, podeMudar, chips };
+    return { tipo: "fleischner", nome: NOMES.fleischner, categoria: tipoLbl, fraseAchado, fraseConclusao, faltando, podeMudar, chips };
   }
 
   function avaliarTirads(texto) {
@@ -23141,7 +23208,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     if (mm === null) { faltando.push("Maior diâmetro para definir PAAF/seguimento."); chips.push({ label: "+ 1,5 cm", add: "1,5 cm" }); }
     if (!focos) { podeMudar.push("Focos ecogênicos pontuais (+3 pts) podem mudar o escore."); chips.push({ label: "+ Focos pontuais", add: "focos pontuais" }); }
     if (!forma) chips.push({ label: "+ Mais alto que largo", add: "mais alto que largo" });
-    return { tipo: "tirads", nome: NOMES.tirads, categoria: `${cat} (${pts} pts)`, fraseAchado, fraseConclusao, detectados: [], faltando, podeMudar, chips };
+    return { tipo: "tirads", nome: NOMES.tirads, categoria: `${cat} (${pts} pts)`, fraseAchado, fraseConclusao, faltando, podeMudar, chips };
   }
 
   function avaliarWashout(texto) {
@@ -23175,14 +23242,14 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     const faltando = [], chips = [];
     if (pre === null) { faltando.push("Atenuação sem contraste (≤ 10 UH já define adenoma)."); chips.push({ label: "+ Pré 8 UH", add: "pré 8" }); }
     if (por === null || tar === null) { faltando.push("Atenuação portal e tardia (15 min) para washout."); chips.push({ label: "+ Portal 80 tardia 30", add: "portal 80 tardia 30" }); }
-    return { tipo: "washout", nome: NOMES.washout, categoria: cat, fraseAchado, fraseConclusao, detectados: [], faltando, podeMudar: [], chips };
+    return { tipo: "washout", nome: NOMES.washout, categoria: cat, fraseAchado, fraseConclusao, faltando, podeMudar: [], chips };
   }
 
   function avaliarAorta(texto) {
     const f = fold(texto);
     const mm = extrairTamanhoMm(f);
     const dCm = mm !== null ? mm / 10 : null;
-    const fem = /\b(mulher|feminino)\b/.test(f);
+    const fem = /\b(mulher|feminino|sexo feminino)\b/.test(f);
     let cat = "Calibre normal", rec = "";
     if (dCm !== null && dCm >= 3) {
       cat = `Aneurisma (${br(dCm, 1)} cm)`;
@@ -23193,8 +23260,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
         : `Dilatação aneurismática da aorta abdominal, com diâmetro máximo de ${br(dCm, 1)} cm (SVS: sugere-se ${rec}).`)
       : "Aorta abdominal (informar diâmetro máximo em cm ou mm).";
     const fraseConclusao = dCm !== null && dCm >= 3 ? `Aneurisma da aorta abdominal (${br(dCm, 1)} cm) — ${rec}.` : "Aorta abdominal de calibre preservado.";
-    const faltando = dCm === null ? ["Diâmetro máximo da aorta."] : [];
-    return { tipo: "aorta", nome: NOMES.aorta, categoria: cat, fraseAchado, fraseConclusao, detectados: [], faltando, podeMudar: [], chips: dCm === null ? [{ label: "+ 4,5 cm", add: "4,5 cm" }] : [] };
+    return { tipo: "aorta", nome: NOMES.aorta, categoria: cat, fraseAchado, fraseConclusao, faltando: dCm === null ? ["Diâmetro máximo da aorta."] : [], podeMudar: [], chips: [] };
   }
 
   function avaliarAbc2(texto) {
@@ -23207,7 +23273,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
       ? `Hematoma intraparenquimatoso medindo ${br(a)} x ${br(b)} x ${br(c)} ${isMm ? "mm" : "cm"}, com volume estimado de ${br(vol, 1)} mL (ABC/2).`
       : "Hematoma intraparenquimatoso (informar medidas A x B x C).";
     const fraseConclusao = vol !== null ? `Hematoma intraparenquimatoso com volume estimado de ${br(vol, 1)} mL.` : "Hematoma intraparenquimatoso.";
-    return { tipo: "abc2", nome: NOMES.abc2, categoria: vol !== null ? `${br(vol, 1)} mL` : "Incompleto", fraseAchado, fraseConclusao, detectados: [], faltando: vol === null ? ["Três medidas ortogonais (A x B x C)."] : [], podeMudar: [], chips: [] };
+    return { tipo: "abc2", nome: NOMES.abc2, categoria: vol !== null ? `${br(vol, 1)} mL` : "Incompleto", fraseAchado, fraseConclusao, faltando: vol === null ? ["Três medidas ortogonais (A x B x C)."] : [], podeMudar: [], chips: [] };
   }
 
   function avaliarTep(texto) {
@@ -23220,7 +23286,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
       ? `Relação VD/VE de ${br(r, 2)} (VD ${br(vd, 0)} mm / VE ${br(ve, 0)} mm), ${sob ? "sugerindo sobrecarga das câmaras direitas" : "sem sinais de sobrecarga das câmaras direitas"}.`
       : "Relação VD/VE (informar diâmetros de VD e VE).";
     const fraseConclusao = r !== null ? (sob ? `Sinais de sobrecarga de câmaras cardíacas direitas (VD/VE ${br(r, 2)}).` : `Sem sinais de sobrecarga de câmaras direitas (VD/VE ${br(r, 2)}).`) : "";
-    return { tipo: "tep", nome: NOMES.tep, categoria: r !== null ? `VD/VE ${br(r, 2)}` : "Incompleto", fraseAchado, fraseConclusao, detectados: [], faltando: r === null ? ["Diâmetros do VD e VE."] : [], podeMudar: [], chips: [] };
+    return { tipo: "tep", nome: NOMES.tep, categoria: r !== null ? `VD/VE ${br(r, 2)}` : "Incompleto", fraseAchado, fraseConclusao, faltando: r === null ? ["Diâmetros do VD e VE."] : [], podeMudar: [], chips: [] };
   }
 
   function avaliar(tipo, texto) {
@@ -23231,7 +23297,8 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
       case "bosniak": return avaliarBosniak(corpo);
       case "fleischner": return avaliarFleischner(corpo);
       case "tirads": return avaliarTirads(corpo);
-      case "washout": return avaliarWashout(corpo);
+      case "washout":
+      case "adrenal": return avaliarWashout(corpo);
       case "aorta": return avaliarAorta(corpo);
       case "abc2": return avaliarAbc2(corpo);
       case "tep": return avaliarTep(corpo);
@@ -23239,16 +23306,37 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     }
   }
 
-  const API = { NOMES, detectarGatilho, avaliar };
+  function montarPromptCalculadora(item, textoLivre, selecoes) {
+    const ficha = item?.ficha || {};
+    const camposTxt = (ficha.secoes || []).flatMap(s =>
+      (s.campos || []).map(c => `- ${c.rotulo}${c.unidade ? " (" + c.unidade + ")" : ""}${c.opcoes ? ": " + c.opcoes.map(o => o.rotulo || o.valor).filter(Boolean).slice(0, 8).join(", ") : ""}`)
+    ).join("\n");
+    const selTxt = Object.entries(selecoes || {})
+      .filter(([, v]) => v !== "" && v !== false && v !== null && v !== undefined && (!Array.isArray(v) || v.length))
+      .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : v}`)
+      .join(" | ");
+    return `Você é um radiologista sênior. Avalie o achado abaixo usando estritamente a diretriz "${item?.titulo || item?.id}"${ficha.versao ? " (" + ficha.versao + ")" : ""}.
+TÓPICOS DA FERRAMENTA:
+${camposTxt || "(critérios padrão da diretriz)"}
+
+SELEÇÕES MARCADAS PELO MÉDICO: ${selTxt || "(nenhuma)"}
+TEXTO DITADO/ESCRITO NA LINHA: ${textoLivre || "(vazio)"}
+
+Responda APENAS com um JSON válido (sem markdown):
+{"categoria":"grau ou escore exato","fraseAchado":"frase médica completa e natural em pt-BR para os Achados (usando apenas o que foi informado + classificação)","fraseConclusao":"frase objetiva para a Conclusão","faltando":["itens importantes da ferramenta que faltaram citar"],"podeMudar":["o que pode alterar o grau/conduta se presente"]}`;
+  }
+
+  const API = { NOMES, detectarGatilho, detectarAsterisco, catalogoCalculadoras, filtrarCalculadoras, avaliar, montarPromptCalculadora };
   root.TutuCalcInline = API;
   if (typeof module === "object" && module.exports) module.exports = API;
 
   if (typeof document === "undefined" || typeof $("laudo") === "undefined") return;
 
-  // ==================== Integração com a folha (#laudo) ====================
+  // ==================== Integração visual com a folha (#laudo) ====================
   const ui = root.tutuV2 || {};
   const sheetEl = $("laudo");
-  let card = null, activeBlock = null, calcSeq = 0;
+  let menuEl = null, guideEl = null, menuItens = [], menuIdx = 0, calcSeq = 0;
+  let estadoAtivo = null; // { bloco, item, selecoes }
 
   function blocoDoCursor() {
     const sel = getSelection();
@@ -23259,15 +23347,186 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     return b && b.parentElement === sheetEl ? b : null;
   }
 
-  function fecharCard() {
-    if (card) { card.remove(); card = null; }
+  function fecharMenu() {
+    if (menuEl) { menuEl.remove(); menuEl = null; }
+    menuItens = [];
   }
 
-  function posicionarCard(bloco) {
-    if (!card || !bloco) return;
+  function fecharGuia() {
+    if (guideEl) { guideEl.remove(); guideEl = null; }
+  }
+
+  function limparBlocoAtivo() {
+    if (estadoAtivo?.bloco) {
+      delete estadoAtivo.bloco.dataset.calcInline;
+      estadoAtivo.bloco.classList.remove("calc-inline-active");
+    }
+    estadoAtivo = null;
+    fecharGuia();
+  }
+
+  function posicionarAbaixo(el, bloco, maxW = 380) {
+    if (!el || !bloco) return;
     const r = bloco.getBoundingClientRect();
-    card.style.left = Math.max(12, Math.min(innerWidth - 350, r.left)) + "px";
-    card.style.top = Math.min(innerHeight - 210, r.bottom + 6) + "px";
+    el.style.left = Math.max(10, Math.min(innerWidth - maxW - 10, r.left)) + "px";
+    el.style.top = Math.min(innerHeight - 240, Math.max(48, r.bottom + 6)) + "px";
+  }
+
+  function desenharMenu(bloco, query) {
+    const cat = catalogoCalculadoras(root.tutuCalcs);
+    menuItens = filtrarCalculadoras(cat, query, 9);
+    menuIdx = 0;
+    if (!menuEl) {
+      menuEl = document.createElement("div");
+      menuEl.className = "v2-calc-menu";
+      menuEl.setAttribute("role", "listbox");
+      document.body.append(menuEl);
+    }
+    menuEl.replaceChildren();
+    if (!menuItens.length) {
+      const empty = document.createElement("div");
+      empty.className = "v2-calc-menu-empty";
+      empty.textContent = "Nenhuma calculadora encontrada";
+      menuEl.append(empty);
+    } else {
+      menuItens.forEach((item, i) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "v2-calc-menu-opt";
+        b.setAttribute("role", "option");
+        b.setAttribute("aria-selected", String(i === menuIdx));
+        b.innerHTML = `<span class="v2-calc-menu-grp">${esc(item.grupo)}</span><span>${esc(item.titulo)}</span>`;
+        b.onmousedown = e => { e.preventDefault(); escolherCalculadora(bloco, item); };
+        menuEl.append(b);
+      });
+    }
+    posicionarAbaixo(menuEl, bloco, 340);
+  }
+
+  function moverSelecaoMenu(delta) {
+    if (!menuEl || !menuItens.length) return;
+    menuIdx = (menuIdx + delta + menuItens.length) % menuItens.length;
+    [...menuEl.querySelectorAll(".v2-calc-menu-opt")].forEach((b, i) => b.setAttribute("aria-selected", String(i === menuIdx)));
+    menuEl.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
+  }
+
+  function limparTextoGatilho(bloco, manterResto = "") {
+    bloco.textContent = manterResto;
+    const r = document.createRange();
+    if (bloco.firstChild) r.setStart(bloco.firstChild, manterResto.length);
+    else r.setStart(bloco, 0);
+    r.collapse(true);
+    const s = getSelection();
+    s.removeAllRanges();
+    s.addRange(r);
+    sheetRange = r.cloneRange();
+  }
+
+  function escolherCalculadora(bloco, item, textoInicial = "") {
+    fecharMenu();
+    limparTextoGatilho(bloco, textoInicial);
+    bloco.dataset.calcInline = item.id;
+    bloco.classList.add("calc-inline-active");
+    estadoAtivo = { bloco, item, selecoes: {} };
+    mostrarGuia(bloco, item);
+    focusSheet();
+  }
+
+  function mostrarGuia(bloco, item) {
+    fecharGuia();
+    guideEl = document.createElement("aside");
+    guideEl.className = "v2-calc-guide";
+    guideEl.setAttribute("aria-label", item.titulo);
+
+    const st = root.tutuSite?.nuvemStatus?.();
+    const iaTag = st?.configurada ? `${st.modeloCalc || "gemini-3.8-flash"} · ${st.thinkingCalc || "low"}` : "Modo local";
+
+    const head = document.createElement("div");
+    head.className = "v2-calc-head";
+    head.innerHTML = `<strong>${esc(item.titulo)}</strong><span class="v2-calc-ia-pill">${esc(iaTag)}</span>`;
+    const acoes = document.createElement("div");
+    acoes.className = "v2-calc-head-actions";
+    const btnOk = document.createElement("button");
+    btnOk.type = "button"; btnOk.className = "v2-calc-run"; btnOk.textContent = "Avaliar (Enter)";
+    btnOk.onmousedown = e => e.preventDefault();
+    btnOk.onclick = () => executarAvaliacaoAtiva(true);
+    const btnX = document.createElement("button");
+    btnX.type = "button"; btnX.textContent = "×"; btnX.title = "Fechar (Esc)";
+    btnX.onmousedown = e => e.preventDefault();
+    btnX.onclick = limparBlocoAtivo;
+    acoes.append(btnOk, btnX);
+    head.append(acoes);
+    guideEl.append(head);
+
+    const body = document.createElement("div");
+    body.className = "v2-calc-guide-body";
+    const campos = (item.ficha?.secoes || []).flatMap(s => s.campos || []);
+    for (const c of campos.slice(0, 12)) {
+      const row = document.createElement("div");
+      row.className = "v2-calc-field";
+      if (c.tipo === "check") {
+        const b = document.createElement("button");
+        b.type = "button"; b.className = "v2-calc-pill"; b.textContent = c.rotulo;
+        b.onmousedown = e => e.preventDefault();
+        b.onclick = () => {
+          const on = !estadoAtivo.selecoes[c.rotulo];
+          estadoAtivo.selecoes[c.rotulo] = on;
+          b.classList.toggle("on", on);
+        };
+        row.append(b);
+      } else if (c.tipo === "select" || c.tipo === "multi") {
+        const lbl = document.createElement("span");
+        lbl.className = "v2-calc-lbl"; lbl.textContent = c.rotulo + ":";
+        row.append(lbl);
+        const ops = (c.opcoes || []).filter(o => o && (o.rotulo || o.valor) && o.rotulo !== "—");
+        if (ops.length <= 5) {
+          for (const op of ops) {
+            const val = op.valor || op.rotulo;
+            const b = document.createElement("button");
+            b.type = "button"; b.className = "v2-calc-pill"; b.textContent = op.rotulo || op.valor;
+            b.onmousedown = e => e.preventDefault();
+            b.onclick = () => {
+              if (c.tipo === "multi") {
+                const arr = Array.isArray(estadoAtivo.selecoes[c.rotulo]) ? estadoAtivo.selecoes[c.rotulo] : [];
+                const idx = arr.indexOf(val);
+                if (idx >= 0) arr.splice(idx, 1); else arr.push(val);
+                estadoAtivo.selecoes[c.rotulo] = arr;
+                b.classList.toggle("on", idx < 0);
+              } else {
+                const ja = estadoAtivo.selecoes[c.rotulo] === val;
+                estadoAtivo.selecoes[c.rotulo] = ja ? "" : val;
+                row.querySelectorAll(".v2-calc-pill").forEach(x => x.classList.remove("on"));
+                if (!ja) b.classList.add("on");
+              }
+            };
+            row.append(b);
+          }
+        } else {
+          const sel = document.createElement("select");
+          sel.className = "v2-calc-sel";
+          sel.append(new Option("—", ""));
+          for (const op of ops) sel.append(new Option(op.rotulo || op.valor, op.valor || op.rotulo));
+          sel.onchange = () => { estadoAtivo.selecoes[c.rotulo] = sel.value; };
+          row.append(sel);
+        }
+      } else {
+        const lbl = document.createElement("span");
+        lbl.className = "v2-calc-lbl"; lbl.textContent = c.rotulo + ":";
+        const inp = document.createElement("input");
+        inp.type = "text"; inp.className = "v2-calc-inp";
+        inp.placeholder = c.unidade || "";
+        inp.oninput = () => { estadoAtivo.selecoes[c.rotulo] = inp.value; };
+        inp.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); executarAvaliacaoAtiva(true); } };
+        row.append(lbl, inp);
+      }
+      body.append(row);
+    }
+    const statusLine = document.createElement("div");
+    statusLine.className = "v2-calc-guide-status";
+    statusLine.textContent = "Escreva ou dite na linha e/ou marque acima. Enter avalia.";
+    guideEl.append(body, statusLine);
+    document.body.append(guideEl);
+    posicionarAbaixo(guideEl, bloco, 460);
   }
 
   function atualizarConclusao(calcId, frase) {
@@ -23286,7 +23545,6 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     while (end < ps.length && !(typeof isHeading === "function" && isHeading(ps[end].textContent.trim()))) end++;
     while (end > hi + 1 && !ps[end - 1].textContent.trim()) end--;
 
-    // Se a Conclusão só tinha a frase normal padrão, substitui
     const atuais = ps.slice(hi + 1, end);
     if (atuais.length === 1 && typeof normSent === "function" && normSent(atuais[0].textContent) === normSent(NORMAL_CONCLUSION)) {
       atuais[0].remove();
@@ -23297,57 +23555,80 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     alvo.insertAdjacentHTML("afterend", `<p data-calc-conc-id="${calcId}" style="${PSTYLE}"><span class="chg">${esc(frase)}</span></p>`);
   }
 
-  function mostrarCard(bloco, res, tipo, rawTexto) {
-    fecharCard();
-    card = document.createElement("aside");
-    card.className = "v2-calc-card";
-    card.setAttribute("role", "status");
-
+  function mostrarResultadoNoGuia(bloco, res) {
+    if (!guideEl) {
+      guideEl = document.createElement("aside");
+      guideEl.className = "v2-calc-guide";
+      document.body.append(guideEl);
+    }
+    guideEl.replaceChildren();
     const head = document.createElement("div");
     head.className = "v2-calc-head";
-    head.innerHTML = `<strong>${esc(res.nome)} · ${esc(res.categoria)}</strong>`;
-    const closeBtn = document.createElement("button");
-    closeBtn.type = "button"; closeBtn.textContent = "×"; closeBtn.title = "Fechar (Esc)";
-    closeBtn.onclick = fecharCard;
-    head.append(closeBtn);
-    card.append(head);
+    head.innerHTML = `<strong>${esc(res.nome || "")} · ${esc(res.categoria || "")}</strong>`;
+    const btnX = document.createElement("button");
+    btnX.type = "button"; btnX.textContent = "×"; btnX.title = "Fechar (Esc)";
+    btnX.onclick = fecharGuia;
+    head.append(btnX);
+    guideEl.append(head);
 
-    if (res.faltando.length || res.podeMudar.length) {
+    if ((res.faltando && res.faltando.length) || (res.podeMudar && res.podeMudar.length)) {
       const ul = document.createElement("ul");
       ul.className = "v2-calc-tips";
-      for (const m of res.faltando) { const li = document.createElement("li"); li.textContent = "Falta: " + m; ul.append(li); }
-      for (const m of res.podeMudar) { const li = document.createElement("li"); li.textContent = "Atenção: " + m; ul.append(li); }
-      card.append(ul);
+      for (const m of (res.faltando || [])) { const li = document.createElement("li"); li.textContent = "Falta: " + m; ul.append(li); }
+      for (const m of (res.podeMudar || [])) { const li = document.createElement("li"); li.textContent = "Atenção: " + m; ul.append(li); }
+      guideEl.append(ul);
     }
-
-    if (res.chips.length) {
-      const row = document.createElement("div");
-      row.className = "v2-calc-chips";
-      for (const ch of res.chips) {
-        const b = document.createElement("button");
-        b.type = "button"; b.textContent = ch.label;
-        b.onclick = () => {
-          const novoRaw = (rawTexto + " " + ch.add).replace(/\s+/g, " ").trim();
-          executarAvaliacao(bloco, tipo, novoRaw, false);
-        };
-        row.append(b);
-      }
-      card.append(row);
-    }
-
-    document.body.append(card);
-    posicionarCard(bloco);
+    posicionarAbaixo(guideEl, bloco, 460);
   }
 
-  function executarAvaliacao(bloco, tipo, rawTexto, criarProximaLinha = true) {
-    const res = avaliar(tipo, rawTexto);
-    if (!res) return;
+  async function executarAvaliacaoAtiva(criarProximaLinha = true) {
+    if (!estadoAtivo) return;
+    const { bloco, item, selecoes } = estadoAtivo;
+    const textoLivre = bloco.textContent.trim();
+    const textoCombinado = [textoLivre, ...Object.entries(selecoes).filter(([, v]) => v && (!Array.isArray(v) || v.length)).map(([k, v]) => v === true ? k : `${k} ${Array.isArray(v) ? v.join(" ") : v}`)].join(" ").trim();
+
+    if (guideEl) {
+      const stEl = guideEl.querySelector(".v2-calc-guide-status");
+      if (stEl) stEl.textContent = "Avaliando…";
+    }
+
+    let res = null;
+    const st = root.tutuSite?.nuvemStatus?.();
+    const sampleFn = root.claude?.use?.("sample");
+    if (st?.configurada && sampleFn?.json) {
+      try {
+        const prompt = montarPromptCalculadora(item, textoLivre, selecoes);
+        const iaRes = await sampleFn.json(prompt, { modelo: st.modeloCalc || "gemini-3.8-flash", thinking: st.thinkingCalc || "low" });
+        if (iaRes && iaRes.fraseAchado) {
+          res = {
+            tipo: item.id,
+            nome: item.titulo,
+            categoria: iaRes.categoria || "",
+            fraseAchado: iaRes.fraseAchado,
+            fraseConclusao: iaRes.fraseConclusao || "",
+            faltando: Array.isArray(iaRes.faltando) ? iaRes.faltando : [],
+            podeMudar: Array.isArray(iaRes.podeMudar) ? iaRes.podeMudar : []
+          };
+        }
+      } catch (_) {}
+    }
+
+    if (!res) {
+      res = avaliar(item.id, textoCombinado) || {
+        tipo: item.id,
+        nome: item.titulo,
+        categoria: "Aplicado",
+        fraseAchado: textoCombinado || item.titulo,
+        fraseConclusao: "",
+        faltando: [],
+        podeMudar: []
+      };
+    }
+
     if (typeof pushVersion === "function") pushVersion("Calculadora " + res.nome);
     const calcId = bloco.dataset.calcId || ("c" + (++calcSeq));
     bloco.dataset.calcId = calcId;
-    bloco.dataset.calcRaw = rawTexto;
-    bloco.dataset.calcTipo = tipo;
-    bloco.removeAttribute("data-calc-inline");
+    delete bloco.dataset.calcInline;
     bloco.classList.remove("calc-inline-active");
     bloco.innerHTML = esc(res.fraseAchado);
 
@@ -23356,7 +23637,8 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     updateCount();
     scheduleCaseSave();
     setStatus(`${res.nome}: ${res.categoria} aplicado nos Achados e Conclusão.`, "ok");
-    mostrarCard(bloco, res, tipo, rawTexto);
+    estadoAtivo = null;
+    mostrarResultadoNoGuia(bloco, res);
 
     if (criarProximaLinha) {
       const nova = document.createElement("p");
@@ -23370,54 +23652,56 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     }
   }
 
-  function ativarBloco(bloco, tipo) {
-    if (!bloco || !NOMES[tipo]) return;
-    bloco.dataset.calcInline = tipo;
-    bloco.dataset.calcLabel = NOMES[tipo] + " · Enter avalia";
-    bloco.classList.add("calc-inline-active");
-    activeBlock = bloco;
-  }
-
   sheetEl.addEventListener("input", () => {
     const b = blocoDoCursor();
     if (!b) return;
+    if (estadoAtivo && estadoAtivo.bloco === b) return;
+    const ast = detectarAsterisco(b.textContent);
+    if (ast) {
+      desenharMenu(b, ast.query);
+      return;
+    }
+    fecharMenu();
     const g = detectarGatilho(b.textContent);
-    if (g) {
-      ativarBloco(b, g.tipo);
-    } else if (b.dataset.calcInline && !b.textContent.trim()) {
-      delete b.dataset.calcInline;
-      b.classList.remove("calc-inline-active");
+    if (g && /\s$/.test(b.textContent)) {
+      const item = catalogoCalculadoras(root.tutuCalcs).find(c => c.id === g.tipo);
+      if (item) escolherCalculadora(b, item, g.resto);
     }
   });
 
   sheetEl.addEventListener("keydown", e => {
-    if (e.key === "Escape" && card) { fecharCard(); return; }
-    if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.altKey) {
+    if (menuEl) {
+      if (e.key === "ArrowDown") { e.preventDefault(); e.stopPropagation(); moverSelecaoMenu(1); return; }
+      if (e.key === "ArrowUp") { e.preventDefault(); e.stopPropagation(); moverSelecaoMenu(-1); return; }
+      if (e.key === "Enter" && menuItens.length) {
+        e.preventDefault(); e.stopPropagation();
+        const b = blocoDoCursor();
+        if (b) escolherCalculadora(b, menuItens[menuIdx]);
+        return;
+      }
+      if (e.key === "Escape") { e.preventDefault(); fecharMenu(); return; }
+    }
+    if (e.key === "Escape" && (guideEl || estadoAtivo)) {
+      limparBlocoAtivo();
+      return;
+    }
+    if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.altKey && estadoAtivo) {
       const b = blocoDoCursor();
-      const tipo = b?.dataset?.calcInline;
-      if (b && tipo) {
+      if (b && b === estadoAtivo.bloco) {
         e.preventDefault();
         e.stopPropagation();
-        executarAvaliacao(b, tipo, b.textContent.trim(), true);
+        executarAvaliacaoAtiva(true);
       }
     }
   }, true);
 
-  // Atalho Ctrl+Shift+C para ativar calculadora na linha atual
   window.addEventListener("keydown", e => {
     if (!(e.ctrlKey && e.shiftKey && (e.code === "KeyC" || (e.key || "").toLowerCase() === "c"))) return;
     e.preventDefault();
     const b = blocoDoCursor();
     if (!b) { setStatus("Coloque o cursor em uma linha dos Achados primeiro."); return; }
-    const atual = b.dataset.calcInline;
-    if (atual) {
-      delete b.dataset.calcInline;
-      b.classList.remove("calc-inline-active");
-      setStatus("Modo calculadora desativado nesta linha.");
-      return;
-    }
-    ativarBloco(b, "lirads");
-    setStatus("Modo LI-RADS ativado na linha (digite ou dite e aperte Enter).", "ok");
+    if (estadoAtivo) { limparBlocoAtivo(); return; }
+    desenharMenu(b, "");
   }, true);
 
   ui.calcInline = API;

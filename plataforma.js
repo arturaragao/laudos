@@ -292,6 +292,8 @@
   const NUVEM_MODELO_AUDIO_KEY = "tutu_nuvem_modelo_audio";
   const NUVEM_MODELO_CONVERSA_KEY = "tutu_nuvem_modelo_conversa";
   const NUVEM_THINKING_KEY = "tutu_nuvem_thinking";
+  const NUVEM_MODELO_CALC_KEY = "tutu_nuvem_modelo_calc";
+  const NUVEM_THINKING_CALC_KEY = "tutu_nuvem_thinking_calc";
   const NUVEM_VOZ_MOTOR_KEY = "tutu_nuvem_voz_motor";
   const NUVEM_VOZ_MODO_KEY = "tutu_nuvem_voz_modo";
   const NUVEM_MODELOS = ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite", "claude-haiku-5-5", "claude-sonnet-5-5"];
@@ -437,12 +439,14 @@
         modeloAudio: normModeloNuvem(localStorage.getItem(NUVEM_MODELO_AUDIO_KEY) || ""),
         modeloConversa: normModeloNuvem(localStorage.getItem(NUVEM_MODELO_CONVERSA_KEY) || ""),
         thinking: normThinkingNuvem(localStorage.getItem(NUVEM_THINKING_KEY) || ""),
+        modeloCalc: normModeloNuvem(localStorage.getItem(NUVEM_MODELO_CALC_KEY) || "", "gemini-3.8-flash"),
+        thinkingCalc: normThinkingNuvem(localStorage.getItem(NUVEM_THINKING_CALC_KEY) || ""),
         vozMotor: normVozMotor(localStorage.getItem(NUVEM_VOZ_MOTOR_KEY) || ""),
         vozModo: normVozModo(localStorage.getItem(NUVEM_VOZ_MODO_KEY) || "")
       };
     }catch(_){ return null; }
   }
-  function salvarNuvem({ url, token, modeloAudio, modeloConversa, thinking, vozMotor, vozModo } = {}){
+  function salvarNuvem({ url, token, modeloAudio, modeloConversa, thinking, modeloCalc, thinkingCalc, vozMotor, vozModo } = {}){
     const prev = lerNuvem();
     const urlOk = validarNuvemUrl(url !== undefined ? url : (prev?.url || ""));
     const tokRaw = token !== undefined ? String(token || "").trim() : "";
@@ -451,6 +455,8 @@
     const ma = normModeloNuvem(modeloAudio !== undefined ? modeloAudio : (prev?.modeloAudio || ""));
     const mc = normModeloNuvem(modeloConversa !== undefined ? modeloConversa : (prev?.modeloConversa || ""));
     const th = normThinkingNuvem(thinking !== undefined ? thinking : (prev?.thinking || ""));
+    const mcalc = normModeloNuvem(modeloCalc !== undefined ? modeloCalc : (prev?.modeloCalc || localStorage.getItem(NUVEM_MODELO_CALC_KEY) || ""), "gemini-3.8-flash");
+    const thcalc = normThinkingNuvem(thinkingCalc !== undefined ? thinkingCalc : (prev?.thinkingCalc || localStorage.getItem(NUVEM_THINKING_CALC_KEY) || ""));
     const vm = normVozMotor(vozMotor !== undefined ? vozMotor : (prev?.vozMotor || localStorage.getItem(NUVEM_VOZ_MOTOR_KEY) || ""));
     const vmd = normVozModo(vozModo !== undefined ? vozModo : (prev?.vozModo || localStorage.getItem(NUVEM_VOZ_MODO_KEY) || ""));
     try{
@@ -459,6 +465,8 @@
       localStorage.setItem(NUVEM_MODELO_AUDIO_KEY, ma);
       localStorage.setItem(NUVEM_MODELO_CONVERSA_KEY, mc);
       localStorage.setItem(NUVEM_THINKING_KEY, th);
+      localStorage.setItem(NUVEM_MODELO_CALC_KEY, mcalc);
+      localStorage.setItem(NUVEM_THINKING_CALC_KEY, thcalc);
       localStorage.setItem(NUVEM_VOZ_MOTOR_KEY, vm);
       localStorage.setItem(NUVEM_VOZ_MODO_KEY, vmd);
     }catch(_){ return false; }
@@ -482,11 +490,13 @@
         modeloAudio: normModeloNuvem(localStorage.getItem(NUVEM_MODELO_AUDIO_KEY) || ""),
         modeloConversa: normModeloNuvem(localStorage.getItem(NUVEM_MODELO_CONVERSA_KEY) || ""),
         thinking: normThinkingNuvem(localStorage.getItem(NUVEM_THINKING_KEY) || ""),
+        modeloCalc: normModeloNuvem(localStorage.getItem(NUVEM_MODELO_CALC_KEY) || "", "gemini-3.8-flash"),
+        thinkingCalc: normThinkingNuvem(localStorage.getItem(NUVEM_THINKING_CALC_KEY) || ""),
         vozMotor: normVozMotor(localStorage.getItem(NUVEM_VOZ_MOTOR_KEY) || ""),
         vozModo: normVozModo(localStorage.getItem(NUVEM_VOZ_MODO_KEY) || "")
       };
     }catch(_){
-      return { configurada: false, url: "", modeloAudio: "gemini-4-hydrogen", modeloConversa: "gemini-4-hydrogen", thinking: "low", vozMotor: "gemini", vozModo: "smart" };
+      return { configurada: false, url: "", modeloAudio: "gemini-4-hydrogen", modeloConversa: "gemini-4-hydrogen", thinking: "low", modeloCalc: "gemini-3.8-flash", thinkingCalc: "low", vozMotor: "gemini", vozModo: "smart" };
     }
   }
   function nuvemLinkPareamento(){
@@ -1231,7 +1241,7 @@
       ? { laudos: g.nt.frases.filter(e => /Técnica/i.test(e[1])).length, data: brData(g.nt.atualizado), iso: g.nt.atualizado || new Date().toISOString() }
       : { laudos: 0, data: "sem backup importado", iso: new Date().toISOString(), ...fileMeta, ...(b.bank_nt.length ? b.bank_nt_meta : {}) };
     window.BANK_GH = { tc: !!g.tc, nt: !!g.nt };
-    const script = document.createElement("script"); script.src = "app.js?v=45162e4"; script.charset = "utf-8";
+    const script = document.createElement("script"); script.src = "app.js?v=197a195"; script.charset = "utf-8";
     document.body.append(script);
   })().catch(e => { document.getElementById("status").textContent = e.message; });
 })();
