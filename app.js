@@ -1,4 +1,4 @@
-window.__SITE_VERSION__ = "b3a055e · 11/12 16:04";
+window.__SITE_VERSION__ = "054f85a · 11/12 16:23";
 /* ============ FORMATAÇÃO ============ */
 const FORMAT = {
   font: "Arial", size: "11pt",
@@ -646,7 +646,7 @@ function maskLines(ex){
 /* BLANK antes de título só se a linha anterior não for já um parágrafo vazio da máscara */
 function modelSheetHtml(ex){
   const parecer = ex.tipo === "parecer";
-  let out = "", vazio = false, first = true;
+  let out = !parecer ? BLANK : "", vazio = false, first = true;
   for (const raw of maskLines(ex)){
     if (!raw){ out += BLANK; vazio = true; continue; }
     const { al, t } = splitAlign(raw), head = !parecer && !first && isHeading(t);
@@ -2366,7 +2366,7 @@ const FONTS = ["Arial","Calibri","Cambria","Georgia","Segoe UI","Tahoma","Times 
 const SIZES = ["8","9","10","10.5","11","12","13","14","16","18","20"];
 function setDocFormat(font, size, save){
   FORMAT.font = font; FORMAT.size = size + "pt";
-  PSTYLE = `margin:0;font-family:${FORMAT.font},Helvetica,sans-serif;font-size:${FORMAT.size};line-height:normal`;
+  PSTYLE = `margin:0;padding:0;text-indent:0;font-family:${FORMAT.font},Helvetica,sans-serif;font-size:${FORMAT.size};line-height:normal`;
   document.documentElement.style.setProperty("--doc-font", `"${font}"`);
   document.documentElement.style.setProperty("--doc-size", size + "pt");
   $("fmtLabel").textContent = `${font} ${String(size).replace(".", ",")} · sem espaçamento`;
@@ -23487,10 +23487,10 @@ Responda APENAS com um JSON válido (sem markdown):
     for (const c of campos) {
       const row = document.createElement("div");
       row.className = "v2-calc-field" + (c.tipo === "check" ? " v2-calc-field-check" : "");
+      row.dataset.calcField = c.id || c.rotulo;
       if (c.tipo === "check") {
         const b = document.createElement("button");
         b.type = "button"; b.className = "v2-calc-pill"; b.textContent = c.rotulo;
-        b.onmousedown = e => e.preventDefault();
         b.onclick = () => {
           const on = !estadoAtivo.selecoes[c.rotulo];
           estadoAtivo.selecoes[c.rotulo] = on;
@@ -23505,11 +23505,11 @@ Responda APENAS com um JSON válido (sem markdown):
         if (ops.length <= 5) {
           const wrap = document.createElement("div");
           wrap.className = "v2-calc-pills";
+          wrap.setAttribute("role", c.tipo === "multi" ? "group" : "radiogroup");
           for (const op of ops) {
             const val = op.valor || op.rotulo;
             const b = document.createElement("button");
             b.type = "button"; b.className = "v2-calc-pill"; b.textContent = op.rotulo || op.valor;
-            b.onmousedown = e => e.preventDefault();
             b.onclick = () => {
               if (c.tipo === "multi") {
                 const arr = Array.isArray(estadoAtivo.selecoes[c.rotulo]) ? estadoAtivo.selecoes[c.rotulo] : [];
@@ -23542,17 +23542,99 @@ Responda APENAS com um JSON válido (sem markdown):
         inp.type = "text"; inp.className = "v2-calc-inp";
         inp.placeholder = c.unidade || "";
         inp.oninput = () => { estadoAtivo.selecoes[c.rotulo] = inp.value; };
-        inp.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); executarAvaliacaoAtiva(true); } };
         row.append(lbl, inp);
       }
       body.append(row);
     }
     const statusLine = document.createElement("div");
     statusLine.className = "v2-calc-guide-status";
-    statusLine.textContent = "Escreva ou dite na linha e/ou marque acima. Enter avalia · Esc fecha.";
+    statusLine.textContent = "Setas ←/→ escolhem · ↑/↓ e Enter avançam · Ctrl+Enter ou Enter no fim avalia · Esc fecha.";
     guideEl.append(body, statusLine);
+    guideEl.addEventListener("keydown", handleGuideKeydown);
     document.body.append(guideEl);
     posicionarAbaixo(guideEl, bloco, 680);
+  }
+
+  function getGuideFocusTargets() {
+    if (!guideEl) return [];
+    const seen = new Set(), out = [];
+    for (const row of guideEl.querySelectorAll("[data-calc-field]")) {
+      const pills = row.querySelector(".v2-calc-pills");
+      if (pills) {
+        const el = pills.querySelector(".v2-calc-pill.on") || pills.querySelector(".v2-calc-pill");
+        if (el && !seen.has(row)) { seen.add(row); out.push(el); }
+        continue;
+      }
+      const ctrl = row.querySelector("input, select, button");
+      if (ctrl && !seen.has(row)) { seen.add(row); out.push(ctrl); }
+    }
+    return out;
+  }
+
+  function moveFocusInGuide(curEl, delta) {
+    const targets = getGuideFocusTargets();
+    if (!targets.length) return;
+    const curRow = curEl.closest("[data-calc-field]");
+    let idx = targets.findIndex(t => t === curEl || (curRow && t.closest("[data-calc-field]") === curRow));
+    if (idx < 0) idx = 0;
+    const nextIdx = idx + delta;
+    if (nextIdx >= targets.length) {
+      guideEl.querySelector(".v2-calc-run")?.focus();
+      return;
+    }
+    targets[Math.max(0, nextIdx)].focus();
+  }
+
+  function handleGuideKeydown(e) {
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+      e.preventDefault(); e.stopPropagation();
+      executarAvaliacaoAtiva(true);
+      return;
+    }
+    if (e.key === "Escape") {
+      e.preventDefault(); e.stopPropagation();
+      limparBlocoAtivo();
+      return;
+    }
+    const tgt = e.target;
+    const pills = tgt?.closest?.(".v2-calc-pills");
+    if (pills && tgt.matches(".v2-calc-pill")) {
+      const opts = [...pills.querySelectorAll(".v2-calc-pill")];
+      const i = opts.indexOf(tgt);
+      if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+        e.preventDefault(); e.stopPropagation();
+        if (opts.length) {
+          const nxt = opts[(i + (e.key === "ArrowRight" ? 1 : -1) + opts.length) % opts.length];
+          nxt.focus();
+          if (pills.getAttribute("role") === "radiogroup" && !nxt.classList.contains("on")) nxt.click();
+        }
+        return;
+      }
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault(); e.stopPropagation();
+        moveFocusInGuide(tgt, e.key === "ArrowDown" ? 1 : -1);
+        return;
+      }
+      if (e.key === "Enter") {
+        e.preventDefault(); e.stopPropagation();
+        if (pills.getAttribute("role") === "radiogroup" && !tgt.classList.contains("on")) tgt.click();
+        moveFocusInGuide(tgt, 1);
+        return;
+      }
+    }
+    if (tgt && tgt.matches("input, select, .v2-calc-pill")) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        if (tgt.tagName === "SELECT") return;
+        e.preventDefault(); e.stopPropagation();
+        moveFocusInGuide(tgt, e.key === "ArrowUp" ? -1 : 1);
+        return;
+      }
+      if (e.key === "Enter") {
+        e.preventDefault(); e.stopPropagation();
+        if (tgt.matches(".v2-calc-pill")) tgt.click();
+        moveFocusInGuide(tgt, 1);
+      }
+    }
   }
 
   function atualizarConclusao(calcId, frase) {

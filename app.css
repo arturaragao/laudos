@@ -1557,8 +1557,7 @@ body.tutu-v2.sepia-night #laudo .v2-duvida.v2-duvida-obrig.ativa {
 .v2-perfil-bar button { padding:5px 10px; border-radius:8px; border:1px solid var(--line); background:var(--panel); cursor:pointer; font-size:12px; }
 
 #tutuApp.pacs-panel { width:100vw; max-width:100vw; grid-template-rows:48px minmax(0,1fr) auto; }
-#tutuApp.pacs-panel.left-mini.right-mini { grid-template-columns:0 minmax(0,1fr) 0; }
-#tutuApp.pacs-panel.left-mini #v2Left, #tutuApp.pacs-panel.right-mini #v2Right { display:none; }
+#tutuApp.pacs-panel.left-mini.right-mini { grid-template-columns:48px minmax(0,1fr) 52px; }
 #tutuApp.pacs-panel #v2Top { flex-wrap:nowrap; align-items:center; gap:8px; padding:0 12px; }
 #tutuApp.pacs-panel .v2-brand { display:none; }
 #tutuApp.pacs-panel #caseTabs { order:1; height:36px; align-self:center; align-items:center; overflow-x:auto; overflow-y:hidden; flex:1 1 auto; min-width:120px; }
@@ -1566,13 +1565,18 @@ body.tutu-v2.sepia-night #laudo .v2-duvida.v2-duvida-obrig.ativa {
 #tutuApp.pacs-panel #newCaseTab { order:2; align-self:center; }
 #tutuApp.pacs-panel #histTopBtn { order:3; align-self:center; }
 #tutuApp.pacs-panel .v2-top-actions { order:4; margin-left:auto; gap:6px; }
-#tutuApp.pacs-panel #v2Center { padding:8px 20px 60px; }
-#tutuApp.pacs-panel #laudo { max-width:100%; width:100%; padding:18px 24px; }
+#tutuApp.pacs-panel #v2Center { padding:8px 18px 28px; }
+#tutuApp.pacs-panel #laudo { max-width:100%; width:100%; min-height:calc(100vh - 190px); padding:18px 24px; }
+
+#v2Footer .v2-shortcuts { display:flex; flex-wrap:nowrap; align-items:center; gap:4px; overflow-x:auto; scrollbar-width:none; }
+#v2Footer .v2-shortcuts::-webkit-scrollbar { display:none; }
+.tutu-v2 #v2Footer .v2-shortcuts button { padding:3px 6px; font-size:10.5px; gap:3px; white-space:nowrap; flex-shrink:0; }
+#v2Footer .v2-shortcuts kbd { font-size:9.5px; }
 
 #laudo p.calc-inline-active { border-left:3px solid #6b93d6; padding-left:8px; background:rgba(107,147,214,0.06); border-radius:4px; }
 .v2-calc-menu { position:fixed; z-index:1100; width:min(360px,calc(100vw - 20px)); max-height:280px; overflow:auto; background:var(--paper); border:1px solid var(--line); border-radius:12px; padding:5px; box-shadow:0 10px 28px rgba(30,41,59,0.18); display:flex; flex-direction:column; gap:2px; }
 .v2-calc-menu-opt { display:flex; align-items:center; gap:8px; width:100%; border:0; background:transparent; text-align:left; padding:7px 9px; border-radius:8px; font:12.5px/1.35 Figtree,sans-serif; color:var(--text); cursor:pointer; }
-.v2-calc-menu-opt[aria-selected="true"], .v2-calc-menu-opt:hover { background:#e4ecf7; }
+.v2-calc-menu-opt[aria-selected="true"], .v2-calc-menu-opt:hover { background:#dbe7f8; outline:1px solid #6b93d6; }
 .v2-calc-menu-grp { font-size:10px; background:#eef4fc; color:#3a5f9e; padding:2px 7px; border-radius:999px; white-space:nowrap; font-weight:600; }
 .v2-calc-menu-empty { padding:9px; font-size:12px; color:var(--muted); }
 
