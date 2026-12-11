@@ -1,4 +1,4 @@
-window.__SITE_VERSION__ = "5ce73b5 · 11/12 23:05";
+window.__SITE_VERSION__ = "72451fa · 11/12 20:35";
 /* ============ FORMATAÇÃO ============ */
 const FORMAT = {
   font: "Arial", size: "11pt",
@@ -395,7 +395,13 @@ if (typeof globalThis !== "undefined") globalThis.TutuBancoBusca = { STOP, SYN, 
 /* ---------- exames e máscara ---------- */
 function renderExams(){
   const wrap = $("exams"); wrap.textContent = ""; updMaskChip();
-  const groups = [["Pareceres provisórios", EXAMS.filter(e => e.tipo === "parecer")], ["Laudos", EXAMS.filter(e => e.tipo !== "parecer")]];
+  const laudos = EXAMS.filter(e => e.tipo !== "parecer");
+  // 11/12/2026 (Artur): máscaras separadas por exame (TC, USG, RM).
+  const modal = ex => { const n = String(ex.name || "") + " " + String(ex.proto || "");
+    return /\b(?:tc|angio-?tc|tomografia)\b/i.test(n) ? "TC" : /\b(?:rm|angio-?rm|ressonância|ressonancia)\b/i.test(n) ? "RM" :
+      /\b(?:usg|us|ultrassom|ultrassonografia|doppler)\b/i.test(n) ? "USG" : "Outros"; };
+  const groups = [["Pareceres provisórios", EXAMS.filter(e => e.tipo === "parecer")],
+    ...["TC", "USG", "RM", "Outros"].map(m => [m === "Outros" ? "Outros laudos" : m, laudos.filter(e => modal(e) === m)])];
   for (const [label, list] of groups){
     if (!list.length) continue;
     const h = document.createElement("div"); h.className = "exam-group"; h.textContent = label; wrap.append(h);
@@ -2172,12 +2178,13 @@ function computeAlerts(){
   return al;
 }
 function renderAlerts(){
-  const al = computeAlerts(), box = $("alertBox");
+  // 11/12/2026 (Artur): conferência local completa e automática enquanto edita (sem tokens).
+  const al = typeof localChecks === "function" ? localChecks() : computeAlerts(), box = $("alertBox");
   box.hidden = !al.length; box.textContent = "";
   for (const [k, v] of al){ const d = document.createElement("div"); const b = document.createElement("b"); b.textContent = k; d.append(b, document.createTextNode(v)); box.append(d); }
 }
 let alertTimer = null;
-$("laudo").addEventListener("input", () => { clearTimeout(alertTimer); alertTimer = setTimeout(renderAlerts, 600); scheduleEditVersion(); });
+$("laudo").addEventListener("input", () => { clearTimeout(alertTimer); alertTimer = setTimeout(renderAlerts, 900); scheduleEditVersion(); });
 
 /* ================= Versões do laudo ================= */
 let versions = [], editVerTimer = null;
@@ -13772,14 +13779,37 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
         return contexts.filter(ctx => matches(t.quando, ctx)).map(ctx => renderModel(t.modelo || "", ctx));
       }).filter(Boolean).join("\n");
     }
-    const frases = render(ficha.frases), conclusao = render(ficha.conclusao);
+    function renderFrases(templates) {
+      // 11/12/2026 (Artur): descrição integrada como no banco (Notas): frases do mesmo achado no mesmo parágrafo.
+      const paras = []; let lastGrp;
+      for (const t of templates || []) {
+        const tokens = [...(t.modelo || "").matchAll(/{{\s*([^{}]+?)\s*}}/g)].map(m => m[1]);
+        const group = list.find(f => f.tipo === "grupo-repetivel" && (f.campos || []).some(child => tokens.includes(child.id) || t.quando?.campo === child.id));
+        const contexts = group ? (values[group.id] || []).map(row => ({ ...values, ...row })) : [values];
+        contexts.forEach((ctx, ri) => {
+          if (!matches(t.quando, ctx)) return;
+          const txt = renderModel(t.modelo || "", ctx).trim();
+          if (!txt) return;
+          const grp = group ? group.id + ":" + ri : (tokens.map(k => /^([a-z]+\d+)_/i.exec(k)?.[1]).find(Boolean) || "");
+          if (t.junto && paras.length) {
+            paras[paras.length - 1] = paras[paras.length - 1].replace(/[.;]\s*$/, "") + (/^[,;]/.test(txt) ? "" : " ") + txt;
+          } else if (ficha.fraseLinhas || t.paragrafo || !paras.length || txt.includes("\n") || /\n/.test(paras[paras.length - 1]) || grp !== lastGrp) {
+            paras.push(txt.replace(/^[,;]\s*/, "").replace(/^./, c => c.toUpperCase()));
+          } else paras[paras.length - 1] += " " + txt.replace(/^[,;]\s*/, "").replace(/^./, c => c.toUpperCase());
+          lastGrp = grp;
+        });
+      }
+      return paras.join("\n");
+    }
+    const propria = (globalThis.tutuCalcs || []).includes(ficha) && !(ficha.frases || []).some(t => (t.modelo || "").includes("{{centro}}"));
+    const frases = propria ? renderFrases(ficha.frases) : render(ficha.frases), conclusao = render(ficha.conclusao);
     return { values, scores, errors, frases, conclusao, text: [frases, conclusao].filter(Boolean).join("\n\n") };
   }
   const api = { formula, matches, defaults, evaluate, calculationResults };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (typeof window === "undefined") return;
   window.leoradEstruturados = api;
-  let tabsEl, resumoEl, avisoEl, formColEl, actionsEl, abasEl, abaAtual = "Todas";
+  let condutaEl, tabsEl, resumoEl, avisoEl, formColEl, actionsEl, abasEl, abaAtual = "Todas";
   const arvoreAberta = new Set();
   let dialog, titleEl, backBtn, outputEl, searchWrap, search, listing, workspace, form, preview, status, insert, copy, closeBtn, current, state, result, request = 0, savedRange, closeOnInsert = false;
   const node = (tag, text = "") => { const el = document.createElement(tag); el.textContent = text; return el; };
@@ -13894,7 +13924,17 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     });
     const fullReport = (current.frases || []).some(t => (t.modelo || "").includes("{{centro}}"));
     preview.innerHTML = fullReport ? resultHtml() : resultHtml(result.frases) + (result.conclusao ?
-      resultHtml("<b><u>Conclusão</u></b>") + resultHtml(result.conclusao) : "");
+      (result.frases ? "<p><br></p>" : "") + resultHtml("<b><u>Conclusão</u></b>") + resultHtml(result.conclusao) : "");
+    if (condutaEl) {
+      const condIds = fields(current).filter(isCondutaCheck).map(f => f.id);
+      let rec = "";
+      if (condIds.length) {
+        const comRec = evaluate(current, { ...state, ...Object.fromEntries(condIds.map(id => [id, true])) });
+        const base = new Set((result.conclusao || "").split("\n"));
+        rec = (comRec.conclusao || "").split("\n").filter(l => l && !base.has(l)).join("\n");
+      }
+      condutaEl.textContent = rec; condutaEl.hidden = !rec;
+    }
     status.textContent = result.errors.join("\n");
     insert.disabled = copy.disabled = !!result.errors.length || !result.text.trim();
     const out = outputEl || dialog.querySelector("output");
@@ -13930,6 +13970,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     const w = node("div");
     w.className = "leorad-field" + (compact ? " leorad-field-dim" : "") + (f.tipo === "check" ? " leorad-field-check" : "");
     w.dataset.field = path + f.id; w._field = f; w._context = context;
+    if (isCondutaCheck(f)) w.classList.add("leorad-conduta-oculta");
     if (f.tipo === "grupo-repetivel") {
       w.classList.add("leorad-field-group");
       const label = node("label", f.rotulo || f.id); w.append(label);
@@ -14231,10 +14272,8 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
         window.tutuV2?.duvidas?.atualizarObrigatorios?.();
         const sel = getSelection(); if (sel.rangeCount) savedRange = sel.getRangeAt(0).cloneRange();
         status.textContent = inSections ? "Inserido nos Achados e na Conclusão do laudo." : "Inserido no laudo, onde está o cursor.";
-        if (closeOnInsert) {
-          closeOnInsert = false;
-          closeDialog();
-        }
+        closeOnInsert = false;
+        closeDialog();
       } catch (_) { status.textContent = "Não foi possível inserir no laudo."; }
     }, "leorad-btn-pri");
     copy = button("Copiar", async () => {
@@ -14246,7 +14285,18 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     insert.disabled = copy.disabled = true;
     const actions = node("div"); actions.className = "leorad-actions"; actions.append(insert, copy);
     actionsEl = actions;
-    prevCol.append(prevLabel, tabsEl, preview, resumoEl, status, actions, avisoEl);
+    condutaEl = node("p"); condutaEl.className = "leorad-conduta"; condutaEl.hidden = true;
+    const ajudaFixa = node("p"); ajudaFixa.className = "leorad-ajuda-fixa"; ajudaFixa.setAttribute("aria-live", "polite");
+    const ajudaDe = el => {
+      if (!el || !form.contains(el)) return "";
+      const own = el.getAttribute?.("aria-description");
+      if (own) return own;
+      const fld = el.closest?.(".leorad-field");
+      return fld?.querySelector(":scope > label .leorad-ajuda-tip, :scope > .leorad-check-row label .leorad-ajuda-tip")?.textContent || "";
+    };
+    form.addEventListener("focusin", e => { ajudaFixa.textContent = ajudaDe(e.target); });
+    form.addEventListener("focusout", e => { if (!form.contains(e.relatedTarget)) ajudaFixa.textContent = ""; });
+    prevCol.append(prevLabel, tabsEl, preview, condutaEl, resumoEl, status, ajudaFixa, actions, avisoEl);
     workspace.append(formCol, prevCol);
 
     search.addEventListener("keydown", e => {
@@ -14273,6 +14323,9 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     dialog.append(head, searchWrap, listing, workspace);
     dialog.addEventListener("cancel", () => { request++; });
     document.addEventListener("keydown", e => {
+      if (dialog.open && (e.ctrlKey || e.metaKey) && e.key === "Enter" && !workspace.hidden) {
+        e.preventDefault(); e.stopPropagation(); if (insert && !insert.disabled) insert.click(); return;
+      }
       if (e.key !== "Escape" || !dialog.open) return;
       e.preventDefault(); e.stopPropagation(); closeDialog();
     }, true);
@@ -14322,6 +14375,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     current = ficha; result = null; form.replaceChildren(); preview.textContent = "";
     const allFields = fields(ficha);
     state = active(allFields, defaults(allFields));
+    for (const f of allFields) if (isCondutaCheck(f)) state[f.id] = false;
     titleEl.textContent = ficha.titulo || "Ferramenta";
     if (avisoEl) {
       avisoEl.textContent = ficha.aviso || "";
@@ -15044,7 +15098,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     return total;
   }
 
-  function analisar({ autoFocar = false } = {}) {
+  function analisar({ autoFocar = false, pularCursor = false } = {}) {
     const novos = hidratar();
     const rawBlocks = [...sheet.querySelectorAll("p, div, li")].filter(b => !b.querySelector("p, div, li"));
     const blocks = rawBlocks.length ? rawBlocks : [sheet];
@@ -15092,7 +15146,9 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     let inseridos = 0;
     hidratando = true;
     try {
+      const sel = getSelection(), noCursor = pularCursor && sel.rangeCount ? sel.anchorNode : null;
       for (const [blk, itens] of porBloco) {
+        if (noCursor && blk.contains(noCursor)) continue;
         itens.sort((a, b) => b.ls - a.ls);
         for (const { ls, le, h } of itens) {
           const r = rangeFromOffsets(blk, ls, le);
@@ -15462,9 +15518,10 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     let i = ativa ? lista.indexOf(ativa) : -1;
     if (i < 0) i = 0;
     const atual = ativa || lista[i];
-    label.textContent = `Dúvida ${i + 1} de ${lista.length}`;
+    label.textContent = `Dúvida ${i + 1}/${lista.length}`;
     const m = atual?.dataset?.duvida || "";
-    motivoEl.textContent = m ? `· ${m}` : "";
+    motivoEl.textContent = m;
+    pill.title = (m ? m + " · " : "") + "F4 entra nas dúvidas · ← → navega · Enter aceita · ↓ edita · Delete apaga · Esc sai";
     motivoEl.hidden = !m;
   }
 
@@ -15477,6 +15534,23 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     const p = document.getElementById("commandPalette");
     return !!(p && !p.hidden);
   };
+
+  // 11/12/2026 (Artur): F4 entra nas dúvidas pelo teclado; conferência das dúvidas automática ao editar (sem tokens).
+  document.addEventListener("keydown", e => {
+    if (e.key !== "F4" || e.ctrlKey || e.metaKey || e.altKey) return;
+    const lista = listar();
+    if (!lista.length) return;
+    e.preventDefault(); e.stopPropagation();
+    selecionar(ativa && ativa.isConnected ? ativa : lista[0], { editar: false, focar: true });
+  }, true);
+  let autoDuvT = null;
+  sheet.addEventListener("input", () => {
+    clearTimeout(autoDuvT);
+    autoDuvT = setTimeout(() => {
+      if (editando || hidratando) return;
+      try { analisar({ autoFocar: false, pularCursor: true }); } catch (_) {}
+    }, 1800);
+  });
 
   sheet.addEventListener("keydown", e => {
     if (fraseAberta() || menuAberto()) return;
@@ -21377,6 +21451,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
 
 /* Calculadora própria: volume da tireoide (lobos e istmo) com referência por sexo. Conteúdo escrito a partir das publicações primárias. */
 (globalThis.tutuCalcs ||= []).push({
+  fraseLinhas: true,
   id: "vol-tireoide", titulo: "Volume da tireoide — lobos, istmo e total", aba: "Calculadoras", grupo: "Cabeça e pescoço", modalidade: "US",
   palavras: "tireoide tireóide volume lobo direito lobo esquerdo istmo bocio bócio volume glandular cc cm3 elipsoide tireoidopatia atrofia",
   versao: "Elipsoide (Brunn 1981); referências de volume da OMS/ICCIDD para adultos",
@@ -22207,7 +22282,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     { entrada: { tipo: "sólido", lobo: "no lobo superior direito", situacao: "Identificado no exame basal.", maior: 6, menor: 5 }, espera: { media: 5.5, cat: "2" },
       contem: "Nódulo pulmonar sólido no lobo superior direito, de aspecto ou comportamento benigno (Lung-RADS 2)." },
     { entrada: { tipo: "sólido", situacao: "Identificado no exame basal.", maior: 7, menor: 5 }, espera: { media: 6, cat: "3" },
-      contem: "Nódulo sólido não calcificado, medindo 7 x 5 mm (diâmetro médio de 6 mm).\nIdentificado no exame basal." },
+      contem: "Nódulo sólido não calcificado, medindo 7 x 5 mm (diâmetro médio de 6 mm). Identificado no exame basal." },
     { entrada: { tipo: "sólido", lobo: "no lobo inferior esquerdo", segLIE: "no segmento superior do lobo inferior esquerdo", situacao: "Identificado no exame basal.", maior: 8.2, menor: 7.8 }, espera: { media: 8, cat: "4A" },
       contem: "Nódulo sólido não calcificado no segmento superior do lobo inferior esquerdo, medindo 8,2 x 7,8 mm" },
     { entrada: { tipo: "sólido", situacao: "Identificado no exame basal.", maior: 16, menor: 14, conduta: true }, espera: { media: 15, cat: "4B" }, contem: "TC de tórax diagnóstica" },
@@ -22350,122 +22425,6 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     { entrada: { pop: "7-12", idade: 8, fator: "0.52", p1: 80, p2: 70, p3: 60, r1: 40, r2: 35, r3: 30 },
       espera: { vpre: 175, vpos: 22, ebc: 270, class: "elevado" }, contem: "Capacidade vesical esperada para a idade: 270 mL." },
     { entrada: { pop: "4-6", idade: 5, fator: "0.52", p1: 80, p2: 70, p3: 60, r1: 30, r2: 30, r3: 25 }, espera: { vpos: 12, class: "normal" } }
-  ]
-});
-
-/* Calculadora própria: PESI e sPESI com estratificação de risco da ESC 2019 (inclui sinais de sobrecarga do VD na angio-TC). Conteúdo escrito a partir das publicações primárias. */
-(globalThis.tutuCalcs ||= []).push({
-  id: "pesi", titulo: "PESI / sPESI — risco no TEP agudo (ESC 2019)", aba: "Plantão", grupo: "Tórax", modalidade: "TC/Clínico",
-  palavras: "pesi spesi tep tromboembolismo pulmonar risco mortalidade esc troponina vd ve sobrecarga ventriculo direito septo refluxo plantao",
-  versao: "Aujesky D et al., AJRCCM 2005 (PESI); Jiménez D et al., Arch Intern Med 2010 (sPESI); ESC 2019",
-  aviso: "Escores clínicos para TEP agudo confirmado. Os dados vitais e a troponina vêm do pedido ou da equipe assistente; sem eles, o risco final fica incompleto. Instabilidade hemodinâmica define alto risco por si só.",
-  secoes: [
-    { id: "cli", titulo: "Dados clínicos", campos: [
-      { id: "idade", rotulo: "Idade", tipo: "numero", unidade: "anos", ajuda: "No PESI, cada ano vale 1 ponto; no sPESI conta 1 ponto se > 80 anos." },
-      { id: "sexo", rotulo: "Sexo", tipo: "select", opcoes: [{ valor: "", rotulo: "—" }, { valor: "masculino", rotulo: "Masculino (+10)" }, { valor: "feminino", rotulo: "Feminino" }] },
-      { id: "cancer", rotulo: "Câncer (+30; sPESI +1)", tipo: "check", ajuda: "Câncer ativo: em tratamento ou diagnosticado nos últimos 6 meses, ou doença metastática ou recorrente." },
-      { id: "icc", rotulo: "Insuficiência cardíaca crônica (+10)", tipo: "check", ajuda: "No sPESI, insuficiência cardíaca e doença pulmonar crônica valem juntas 1 ponto (doença cardiopulmonar crônica)." },
-      { id: "pulm", rotulo: "Doença pulmonar crônica (+10)", tipo: "check" },
-      { id: "fc", rotulo: "FC ≥ 110 bpm (+20; sPESI +1)", tipo: "check" },
-      { id: "pas", rotulo: "PAS < 100 mmHg (+30; sPESI +1)", tipo: "check" },
-      { id: "fr", rotulo: "FR ≥ 30 irpm (+20)", tipo: "check" },
-      { id: "temp", rotulo: "Temperatura < 36 °C (+20)", tipo: "check" },
-      { id: "mental", rotulo: "Alteração do estado mental (+60)", tipo: "check", ajuda: "Desorientação, letargia, estupor ou coma." },
-      { id: "sat", rotulo: "SatO2 < 90% (+20; sPESI +1)", tipo: "check", ajuda: "Com ou sem oxigênio suplementar." },
-      { id: "instab", rotulo: "Instabilidade hemodinâmica", tipo: "check",
-        ajuda: "Parada cardíaca, choque obstrutivo ou PAS < 90 mmHg (ou queda ≥ 40 mmHg) por ≥ 15 min sem outra causa: alto risco." },
-      { id: "trop", rotulo: "Troponina", tipo: "select", opcoes: [
-        { valor: "", rotulo: "Não informada" }, { valor: "elevada", rotulo: "Elevada" }, { valor: "normal", rotulo: "Normal" }] }
-    ] },
-    { id: "tc", titulo: "Angio-TC — ventrículo direito", campos: [
-      { id: "vdm", rotulo: "VD (axial)", tipo: "numero", unidade: "mm", ajuda: "Maior diâmetro transverso do VD no axial, do endocárdio da parede livre ao septo." },
-      { id: "vem", rotulo: "VE (axial)", tipo: "numero", unidade: "mm", ajuda: "Maior diâmetro transverso do VE no axial; pode estar em outro corte." },
-      { id: "septo", rotulo: "Septo interventricular", tipo: "select", opcoes: [
-        { valor: "", rotulo: "Normal", esquema: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 90"><ellipse cx="44" cy="45" rx="34" ry="32" fill="#dfe7f1" stroke="#334" stroke-width="2"/><path d="M62 20 A27 27 0 1 1 62 70 Q44 45 62 20 Z" fill="#f4d9a6" stroke="#334" stroke-width="2.5"/><text x="22" y="11" font-size="11" font-family="sans-serif" fill="#334">VD</text><text x="84" y="11" font-size="11" font-family="sans-serif" fill="#334">VE</text></svg>', ajuda: "Septo convexo para o VD." },
-        { valor: "retificação do septo interventricular", rotulo: "Retificado", esquema: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 90"><ellipse cx="44" cy="45" rx="34" ry="32" fill="#dfe7f1" stroke="#334" stroke-width="2"/><path d="M62 20 A27 27 0 1 1 62 70 Z" fill="#f4d9a6" stroke="#334" stroke-width="2.5"/><text x="22" y="11" font-size="11" font-family="sans-serif" fill="#334">VD</text><text x="84" y="11" font-size="11" font-family="sans-serif" fill="#334">VE</text></svg>', ajuda: "VE em D: pressões dos ventrículos se igualando." },
-        { valor: "abaulamento do septo interventricular para a esquerda", rotulo: "Abaulado para o VE", esquema: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 90"><ellipse cx="44" cy="45" rx="34" ry="32" fill="#dfe7f1" stroke="#334" stroke-width="2"/><path d="M62 20 A27 27 0 1 1 62 70 Q82 45 62 20 Z" fill="#f4d9a6" stroke="#334" stroke-width="2.5"/><text x="22" y="11" font-size="11" font-family="sans-serif" fill="#334">VD</text><text x="84" y="11" font-size="11" font-family="sans-serif" fill="#334">VE</text></svg>', ajuda: "Septo convexo para o VE: sobrecarga pressórica grave do VD." }] },
-      { id: "refluxo", rotulo: "Refluxo de contraste", tipo: "select", opcoes: [
-        { valor: "", rotulo: "Ausente" },
-        { valor: "para a veia cava inferior", rotulo: "Para a VCI", ajuda: "Com injeção rápida (> 4 mL/s) pode ocorrer sem disfunção do VD." },
-        { valor: "para a veia cava inferior e as veias hepáticas", rotulo: "VCI e veias hepáticas", esquema: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 90"><path d="M20 30 Q60 8 104 26 Q112 60 70 80 Q30 78 20 30 Z" fill="#c9e5cf" stroke="#334" stroke-width="2"/><path d="M58 4 V86" stroke="#334" stroke-width="9"/><path d="M58 30 L30 22 M58 34 L88 20 M58 40 L84 52" stroke="#334" stroke-width="4"/><text x="64" y="88" font-size="11" font-family="sans-serif" fill="#334">VCI</text></svg>', ajuda: "Mais específico para insuficiência tricúspide e disfunção do VD." }] },
-      { id: "escores", rotulo: "Incluir PESI/sPESI e risco ESC no laudo", tipo: "check" }
-    ] }
-  ],
-  calculos: [
-    { id: "masc", tipo: "regras", regras: [{ quando: { campo: "sexo", igual: "masculino" }, resultado: 1 }, { quando: { campo: "sexo", igual: "feminino" }, resultado: 0 }] },
-    { id: "pesi", rotulo: "PESI", tipo: "formula", formula: "idade + 10 * masc + 30 * cancer + 10 * icc + 10 * pulm + 20 * fc + 30 * pas + 20 * fr + 20 * temp + 60 * mental + 20 * sat",
-      entradas: ["idade", "masc", "cancer", "icc", "pulm", "fc", "pas", "fr", "temp", "mental", "sat"] },
-    { id: "classe", rotulo: "Classe", tipo: "regras", regras: [
-      { quando: { campo: "pesi", minimo: 126 }, resultado: "V" }, { quando: { campo: "pesi", minimo: 106 }, resultado: "IV" },
-      { quando: { campo: "pesi", minimo: 86 }, resultado: "III" }, { quando: { campo: "pesi", minimo: 66 }, resultado: "II" },
-      { quando: { campo: "pesi", minimo: 0 }, resultado: "I" }] },
-    { id: "mortp", tipo: "regras", regras: [
-      { quando: { campo: "classe", igual: "V" }, resultado: "10,0 a 24,5%" }, { quando: { campo: "classe", igual: "IV" }, resultado: "4,0 a 11,4%" },
-      { quando: { campo: "classe", igual: "III" }, resultado: "3,2 a 7,1%" }, { quando: { campo: "classe", igual: "II" }, resultado: "1,7 a 3,5%" },
-      { quando: { campo: "classe", igual: "I" }, resultado: "0 a 1,6%" }] },
-    { id: "spesi", rotulo: "sPESI", tipo: "formula", formula: "min(1, max(0, idade - 80)) + cancer + min(1, icc + pulm) + fc + pas + sat",
-      entradas: ["idade", "cancer", "icc", "pulm", "fc", "pas", "sat"] },
-    { id: "razao", rotulo: "VD/VE", tipo: "formula", formula: "round(vdm / vem, 2)", entradas: ["vdm", "vem"], precisao: 2 },
-    { id: "dvd", tipo: "regras", regras: [
-      { quando: { algum: [{ campo: "razao", minimo: 1 }, { campo: "septo", igual: "abaulamento do septo interventricular para a esquerda" }] }, resultado: "sim" },
-      { quando: { campo: "razao", preenchido: true }, resultado: "não" }] },
-    { id: "esc", rotulo: "Risco ESC", tipo: "regras", regras: [
-      { quando: { campo: "instab", igual: true }, resultado: "alto" },
-      { quando: { todos: [{ algum: [{ campo: "pesi", minimo: 86 }, { campo: "spesi", minimo: 1 }] }, { campo: "dvd", igual: "sim" }, { campo: "trop", igual: "elevada" }] }, resultado: "intermediário-alto" },
-      { quando: { algum: [{ campo: "pesi", minimo: 86 }, { campo: "spesi", minimo: 1 }] }, resultado: "intermediário-baixo" },
-      { quando: { todos: [{ campo: "pesi", maximo: 85 }, { algum: [{ campo: "dvd", igual: "sim" }, { campo: "trop", igual: "elevada" }] }] }, resultado: "intermediário-baixo" },
-      { quando: { todos: [{ campo: "pesi", maximo: 85 }, { campo: "dvd", igual: "não" }, { campo: "trop", igual: "normal" }] }, resultado: "baixo" },
-      { quando: { campo: "pesi", maximo: 85 }, resultado: "baixo (pelo escore clínico; confirmar VD e troponina)" }] },
-    { id: "conduta", tipo: "regras", regras: [
-      { quando: { campo: "esc", igual: "alto" }, resultado: "reperfusão (trombólise sistêmica ou, se contraindicada, terapia percutânea ou embolectomia cirúrgica)" },
-      { quando: { campo: "esc", igual: "intermediário-alto" }, resultado: "anticoagulação com monitorização; reperfusão de resgate se houver deterioração" },
-      { quando: { campo: "esc", igual: "intermediário-baixo" }, resultado: "anticoagulação e internação" },
-      { quando: { campo: "esc", em: ["baixo", "baixo (pelo escore clínico; confirmar VD e troponina)"] }, resultado: "considerar alta precoce e tratamento domiciliar, se possível" }] }
-  ],
-  frases: [
-    { modelo: "Aumento do diâmetro do ventrículo direito em relação ao ventrículo esquerdo (relação VD/VE: {{razao}}, sendo VD de {{vdm}} mm e VE de {{vem}} mm).", quando: { campo: "razao", minimo: 1 } },
-    { modelo: "Ventrículo direito de dimensões preservadas, com relação VD/VE de {{razao}} (VD de {{vdm}} mm e VE de {{vem}} mm).", quando: { campo: "razao", menor: 1 } },
-    { modelo: "Observa-se {{septo}}." },
-    { modelo: "Refluxo do meio de contraste {{refluxo}}." },
-    { modelo: "Escores clínicos (dados informados): PESI de {{pesi}} pontos (classe {{classe}}, mortalidade em 30 dias de {{mortp}}) e sPESI de {{spesi}}.", quando: { campo: "escores", igual: true } }
-  ],
-  conclusao: [
-    { modelo: "Tromboembolismo pulmonar associado a sinais de sobrecarga das câmaras cardíacas direitas.", quando: { campo: "dvd", igual: "sim" } },
-    { modelo: "Tromboembolismo pulmonar, sem sinais tomográficos de sobrecarga das câmaras cardíacas direitas.", quando: { campo: "dvd", igual: "não" } },
-    { modelo: "Risco de mortalidade precoce {{esc}} pela classificação da ESC 2019 (sugere-se {{conduta}}).", quando: { campo: "escores", igual: true } }
-  ],
-  resumo: [
-    { titulo: "PESI (Aujesky 2005)", tabela: { cabecalho: ["Classe", "Pontos", "Mortalidade 30 dias"], linhas: [
-      ["I", "≤ 65", "0–1,6%"], ["II", "66–85", "1,7–3,5%"], ["III", "86–105", "3,2–7,1%"], ["IV", "106–125", "4,0–11,4%"], ["V", "> 125", "10,0–24,5%"] ] },
-      texto: "Idade em anos + homem 10 + câncer 30 + insuficiência cardíaca 10 + doença pulmonar crônica 10 + FC ≥ 110 20 + PAS < 100 30 + FR ≥ 30 20 + T < 36 °C 20 + alteração mental 60 + SatO2 < 90% 20." },
-    { titulo: "sPESI (Jiménez 2010)", itens: [
-      "1 ponto cada: idade > 80 anos, câncer, doença cardiopulmonar crônica, FC ≥ 110, PAS < 100, SatO2 < 90%.",
-      "0 ponto: mortalidade em 30 dias ≈ 1,0%. ≥ 1 ponto: ≈ 10,9%." ] },
-    { titulo: "Risco ESC 2019", tabela: { cabecalho: ["Risco", "Critérios"], linhas: [
-      ["Alto", "Instabilidade hemodinâmica"],
-      ["Intermediário-alto", "PESI III–V ou sPESI ≥ 1 + disfunção de VD (eco ou TC) + troponina elevada"],
-      ["Intermediário-baixo", "PESI III–V ou sPESI ≥ 1 com um ou nenhum dos dois; ou PESI I–II/sPESI 0 com VD ou troponina alterados"],
-      ["Baixo", "PESI I–II ou sPESI 0, VD normal e troponina normal"] ] } },
-    { titulo: "Na angio-TC", itens: [
-      "Disfunção de VD na TC: relação VD/VE ≥ 1,0 no axial (≥ 0,9 em 4 câmaras). Abaulamento do septo para o VE também indica sobrecarga.",
-      "Refluxo para VCI e veias hepáticas reforça a disfunção; só para a VCI depende do fluxo de injeção.",
-      "Para medir e descrever em detalhe, use a calculadora 'TEP — relação VD/VE'." ] }
-  ],
-  referencias: [
-    "Aujesky D, Obrosky DS, Stone RA, et al. Derivation and validation of a prognostic model for pulmonary embolism. Am J Respir Crit Care Med. 2005;172(8):1041-1046.",
-    "Jiménez D, Aujesky D, Moores L, et al. Simplification of the pulmonary embolism severity index for prognostication in patients with acute symptomatic pulmonary embolism. Arch Intern Med. 2010;170(15):1383-1389.",
-    "Konstantinides SV, Meyer G, Becattini C, et al. 2019 ESC Guidelines for the diagnosis and management of acute pulmonary embolism developed in collaboration with the European Respiratory Society (ERS). Eur Heart J. 2020;41(4):543-603."
-  ],
-  casos: [
-    { entrada: { idade: 45, sexo: "feminino", trop: "normal", vdm: 34, vem: 42 }, espera: { pesi: 45, classe: "I", spesi: 0, dvd: "não", esc: "baixo" }, contem: "sem sinais tomográficos de sobrecarga" },
-    { entrada: { idade: 60, sexo: "masculino" }, espera: { pesi: 70, classe: "II", spesi: 0, esc: "baixo (pelo escore clínico; confirmar VD e troponina)" } },
-    { entrada: { idade: 81, sexo: "feminino" }, espera: { pesi: 81, classe: "II", spesi: 1, esc: "intermediário-baixo" } },
-    { entrada: { idade: 70, sexo: "masculino", cancer: true, fc: true, trop: "elevada", vdm: 50, vem: 40, escores: true }, espera: { pesi: 130, classe: "V", spesi: 2, razao: 1.25, esc: "intermediário-alto" },
-      contem: "Risco de mortalidade precoce intermediário-alto" },
-    { entrada: { idade: 50, sexo: "feminino", vdm: 48, vem: 40, trop: "normal" }, espera: { esc: "intermediário-baixo" } },
-    { entrada: { idade: 50, sexo: "feminino", instab: true }, espera: { esc: "alto" } },
-    { entrada: { idade: 55, sexo: "masculino", fr: true, temp: true }, espera: { pesi: 105, classe: "III" } },
-    { entrada: { idade: 56, sexo: "masculino", fr: true, temp: true }, espera: { pesi: 106, classe: "IV" } }
   ]
 });
 
@@ -22846,7 +22805,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
   const irNormal = "índice de resistividade dentro da normalidade";
 
   (globalThis.tutuCalcs ||= []).push({
-    id: "doppler-renal", titulo: "Doppler renal — nativo e enxerto (IR, estenose da artéria renal)", aba: "Plantão", grupo: "Vascular", modalidade: "US",
+    fraseLinhas: true, id: "doppler-renal", titulo: "Doppler renal — nativo e enxerto (IR, estenose da artéria renal)", aba: "Plantão", grupo: "Vascular", modalidade: "US",
     palavras: "doppler renal indice resistividade ir vps velocidade pico sistolico razao renal aortica renal iliaca tardus parvus tempo aceleracao estenose arteria renal transplante enxerto hipertensao renovascular veia renal trombose plantao",
     versao: "Critérios de Strandness (Kohler 1986; Hoffmann 1991), Stavros 1992, de Morais 2003",
     aviso: "Adultos. Em crianças pequenas o IR normal é mais alto (até ~0,80 no lactente) e os limiares de estenose não foram validados. O IR é inespecífico: varia com frequência cardíaca, pressão arterial, idade e complacência vascular. Estenose de artéria acessória e estenoses segmentares escapam facilmente.",
@@ -23584,6 +23543,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
 
 /* Calculadora própria: idade gestacional e DPP (DUM, CCN e biometria). Conteúdo escrito a partir das publicações primárias; fórmulas de data geradas. */
 (globalThis.tutuCalcs ||= []).push({
+  fraseLinhas: true,
   id: "idade-gestacional",
   titulo: "Idade gestacional e DPP — DUM, CCN e biometria",
   aba: "Calculadoras",
@@ -25370,7 +25330,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     { entrada: { dest: 1.5, dref: 5 }, espera: { pct: 70, faixa: "acentuada" } },
     { entrada: { dest: 2.2, dref: 5, lado: "direita", placaTipo: "mista (parcialmente calcificada)", placaLocal: "no bulbo e na origem da artéria carótida interna" },
       espera: { pct: 56, faixa: "moderada" },
-      contem: "Placa de ateroma mista (parcialmente calcificada) no bulbo e na origem da artéria carótida interna direita.\nEstenose da artéria carótida interna direita de 56% pelo método NASCET (menor lúmen residual de 2,2 mm e segmento distal normal de 5 mm)." },
+      contem: "Placa de ateroma mista (parcialmente calcificada) no bulbo e na origem da artéria carótida interna direita. Estenose da artéria carótida interna direita de 56% pelo método NASCET (menor lúmen residual de 2,2 mm e segmento distal normal de 5 mm)." },
     { entrada: { dest: 4, dref: 5, lado: "esquerda" }, espera: { pct: 20, faixa: "inferior a 50%" }, contem: "Estenose inferior a 50% da artéria carótida interna esquerda (NASCET 20%)." },
     { entrada: { dest: 1.5, dref: 5, dbulbo: 9, metodo: "NASCET e ECST", lado: "direita" }, espera: { pct: 70, ecst: 83 }, contem: "Pelo método ECST, a estenose é de 83%" },
     { entrada: { dest: 2.5, dref: 5, metodo: "NASCET e ECST", lado: "direita" }, espera: { pct: 50, ecstEq: 70, ecst: "" }, contem: "Equivalente aproximado pelo método ECST: 70%." },
@@ -27516,98 +27476,6 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
   });
 }
 
-/* Calculadora própria: escore de Villalta para síndrome pós-trombótica (com achados ao Doppler venoso). Conteúdo escrito a partir das publicações primárias. */
-(globalThis.tutuCalcs ||= []).push({
-  id: "villalta", titulo: "Villalta — síndrome pós-trombótica", aba: "Calculadoras", grupo: "Vascular", modalidade: "US/Clínico",
-  palavras: "villalta sindrome pos trombotica pos-trombotica tvp trombose venosa profunda cronica recanalizacao refluxo doppler venoso membro inferior escore",
-  versao: "Villalta S et al., Haemostasis 1994; definição da ISTH (Kahn SR et al., J Thromb Haemost 2009)",
-  aviso: "Escore clínico: os sintomas são relatados pelo paciente e os sinais vêm do exame físico. Aplicar no membro com TVP prévia, a partir de 3 a 6 meses do episódio agudo (antes disso os sintomas podem ser da fase aguda).",
-  secoes: [
-    { id: "sint", titulo: "Sintomas (relato do paciente)", campos: [
-      { id: "dor", rotulo: "Dor", tipo: "select", opcoes: [{ valor: "ausente", rotulo: "0 ausente", pontos: 0 }, { valor: "leve", rotulo: "1 leve", pontos: 1 }, { valor: "moderado", rotulo: "2 moderado", pontos: 2 }, { valor: "grave", rotulo: "3 grave", pontos: 3 }] },
-      { id: "caibra", rotulo: "Cãibras", tipo: "select", opcoes: [{ valor: "ausente", rotulo: "0 ausente", pontos: 0 }, { valor: "leve", rotulo: "1 leve", pontos: 1 }, { valor: "moderado", rotulo: "2 moderado", pontos: 2 }, { valor: "grave", rotulo: "3 grave", pontos: 3 }] },
-      { id: "peso", rotulo: "Sensação de peso", tipo: "select", ajuda: "Sensação de perna pesada, pior no fim do dia ou em pé.", opcoes: [{ valor: "ausente", rotulo: "0 ausente", pontos: 0 }, { valor: "leve", rotulo: "1 leve", pontos: 1 }, { valor: "moderado", rotulo: "2 moderado", pontos: 2 }, { valor: "grave", rotulo: "3 grave", pontos: 3 }] },
-      { id: "parest", rotulo: "Parestesia", tipo: "select", opcoes: [{ valor: "ausente", rotulo: "0 ausente", pontos: 0 }, { valor: "leve", rotulo: "1 leve", pontos: 1 }, { valor: "moderado", rotulo: "2 moderado", pontos: 2 }, { valor: "grave", rotulo: "3 grave", pontos: 3 }] },
-      { id: "prurido", rotulo: "Prurido", tipo: "select", opcoes: [{ valor: "ausente", rotulo: "0 ausente", pontos: 0 }, { valor: "leve", rotulo: "1 leve", pontos: 1 }, { valor: "moderado", rotulo: "2 moderado", pontos: 2 }, { valor: "grave", rotulo: "3 grave", pontos: 3 }] }
-    ] },
-    { id: "sinais", titulo: "Sinais (exame físico)", campos: [
-      { id: "edema", rotulo: "Edema pré-tibial", tipo: "select", ajuda: "Edema na face anterior da perna, com cacifo à compressão digital.", opcoes: [{ valor: "ausente", rotulo: "0 ausente", pontos: 0 }, { valor: "leve", rotulo: "1 leve", pontos: 1 }, { valor: "moderado", rotulo: "2 moderado", pontos: 2 }, { valor: "grave", rotulo: "3 grave", pontos: 3 }] },
-      { id: "endur", rotulo: "Endurecimento da pele", tipo: "select", ajuda: "Induração da pele da perna (lipodermatosclerose).", opcoes: [{ valor: "ausente", rotulo: "0 ausente", pontos: 0 }, { valor: "leve", rotulo: "1 leve", pontos: 1 }, { valor: "moderado", rotulo: "2 moderado", pontos: 2 }, { valor: "grave", rotulo: "3 grave", pontos: 3 }] },
-      { id: "hiperpig", rotulo: "Hiperpigmentação", tipo: "select", opcoes: [{ valor: "ausente", rotulo: "0 ausente", pontos: 0 }, { valor: "leve", rotulo: "1 leve", pontos: 1 }, { valor: "moderado", rotulo: "2 moderado", pontos: 2 }, { valor: "grave", rotulo: "3 grave", pontos: 3 }] },
-      { id: "rubor", rotulo: "Rubor", tipo: "select", opcoes: [{ valor: "ausente", rotulo: "0 ausente", pontos: 0 }, { valor: "leve", rotulo: "1 leve", pontos: 1 }, { valor: "moderado", rotulo: "2 moderado", pontos: 2 }, { valor: "grave", rotulo: "3 grave", pontos: 3 }] },
-      { id: "ectasia", rotulo: "Ectasia venosa", tipo: "select", ajuda: "Veias superficiais dilatadas: varicosidades ou coroa flebectásica no tornozelo.", opcoes: [{ valor: "ausente", rotulo: "0 ausente", pontos: 0 }, { valor: "leve", rotulo: "1 leve", pontos: 1 }, { valor: "moderado", rotulo: "2 moderado", pontos: 2 }, { valor: "grave", rotulo: "3 grave", pontos: 3 }] },
-      { id: "dorcomp", rotulo: "Dor à compressão da panturrilha", tipo: "select", ajuda: "Dor provocada pela compressão manual da panturrilha.", opcoes: [{ valor: "ausente", rotulo: "0 ausente", pontos: 0 }, { valor: "leve", rotulo: "1 leve", pontos: 1 }, { valor: "moderado", rotulo: "2 moderado", pontos: 2 }, { valor: "grave", rotulo: "3 grave", pontos: 3 }] },
-      { id: "ulcera", rotulo: "Úlcera venosa", tipo: "check", ajuda: "Úlcera venosa no membro classifica a síndrome como grave, qualquer que seja a pontuação." },
-      { id: "incl", rotulo: "Incluir o escore no laudo", tipo: "check", padrao: true }
-    ] },
-    { id: "us", titulo: "Doppler venoso (opcional)", campos: [
-      { id: "lado", rotulo: "Membro", tipo: "select", opcoes: [{ valor: "", rotulo: "—" }, { valor: "à direita", rotulo: "Direito" }, { valor: "à esquerda", rotulo: "Esquerdo" }] },
-      { id: "veias", rotulo: "Veias acometidas", tipo: "multi", mostrarSe: { campo: "lado", preenchido: true }, opcoes: [
-        { valor: "ilíaca externa", rotulo: "Ilíaca externa" }, { valor: "femoral comum", rotulo: "Femoral comum" }, { valor: "femoral", rotulo: "Femoral" },
-        { valor: "femoral profunda", rotulo: "Femoral profunda" }, { valor: "poplítea", rotulo: "Poplítea" }, { valor: "tibiais posteriores", rotulo: "Tibiais posteriores" },
-        { valor: "fibulares", rotulo: "Fibulares" }, { valor: "musculares da panturrilha", rotulo: "Musculares" }] },
-      { id: "aspecto", rotulo: "Aspecto", tipo: "select", mostrarSe: { campo: "lado", preenchido: true }, opcoes: [
-        { valor: "", rotulo: "—" },
-        { valor: "parcial", rotulo: "Recanalização parcial", ajuda: "Material hipoecoico/ecogênico aderido à parede, veia parcialmente compressível, com fluxo ao redor." },
-        { valor: "sinequias", rotulo: "Sinéquias / espessamento", ajuda: "Recanalização completa com parede espessada e traves ecogênicas (sinéquias); veia compressível." },
-        { valor: "oclusao", rotulo: "Oclusão crônica", ajuda: "Veia de calibre reduzido, ecogênica, sem fluxo, com colaterais. Diferente da TVP aguda: na aguda a veia é distendida e o trombo hipoecoico." }] },
-      { id: "refl", rotulo: "Refluxo venoso profundo (> 1 s)", tipo: "check", mostrarSe: { campo: "lado", preenchido: true },
-        ajuda: "Refluxo nas veias femorais e poplítea com duração > 1 s após compressão distal ou Valsalva (> 0,5 s nas veias da perna)." }
-    ] }
-  ],
-  calculos: [
-    { id: "vill", rotulo: "Villalta", tipo: "soma-pontos", entradas: ["dor", "caibra", "peso", "parest", "prurido", "edema", "endur", "hiperpig", "rubor", "ectasia", "dorcomp"] },
-    { id: "grau", rotulo: "SPT", tipo: "regras", regras: [
-      { quando: { campo: "ulcera", igual: true }, resultado: "grave" },
-      { quando: { campo: "vill", minimo: 15 }, resultado: "grave" },
-      { quando: { campo: "vill", minimo: 10 }, resultado: "moderada" },
-      { quando: { campo: "vill", minimo: 5 }, resultado: "leve" },
-      { quando: { campo: "vill", minimo: 0 }, resultado: "ausente" }] }
-  ],
-  frases: [
-    { modelo: "Material hipoecoico ocupando parcialmente a luz das veias {{veias}} {{lado}}, que estão parcialmente compressíveis e com fluxo presente ao estudo Doppler, sugerindo trombose crônica parcialmente recanalizada.", quando: { campo: "aspecto", igual: "parcial" } },
-    { modelo: "Espessamento parietal e traves ecogênicas (sinéquias) nas veias {{veias}} {{lado}}, que estão compressíveis e com fluxo ao estudo Doppler.", quando: { campo: "aspecto", igual: "sinequias" } },
-    { modelo: "Veias {{veias}} {{lado}} de calibre reduzido, com conteúdo ecogênico, não compressíveis e sem fluxo ao estudo Doppler, com circulação colateral adjacente, sugerindo trombose crônica oclusiva.", quando: { campo: "aspecto", igual: "oclusao" } },
-    { modelo: "Refluxo venoso profundo nas veias {{veias}} {{lado}}, com duração superior a 1 segundo.", quando: { campo: "refl", igual: true } },
-    { modelo: "Escore de Villalta (dados clínicos informados): {{vill}} pontos, com úlcera venosa.", quando: { todos: [{ campo: "incl", igual: true }, { campo: "ulcera", igual: true }] } },
-    { modelo: "Escore de Villalta (dados clínicos informados): {{vill}} pontos.", quando: { todos: [{ campo: "incl", igual: true }, { campo: "ulcera", igual: false }] } }
-  ],
-  conclusao: [
-    { modelo: "Alterações pós-trombóticas crônicas nas veias {{veias}} {{lado}}.", quando: { algum: [{ campo: "aspecto", preenchido: true }, { campo: "refl", igual: true }] } },
-    { modelo: "Escore de Villalta de {{vill}} pontos (síndrome pós-trombótica {{grau}}).", quando: { todos: [{ campo: "incl", igual: true }, { campo: "grau", diferente: "ausente" }] } },
-    { modelo: "Escore de Villalta de {{vill}} pontos (sem critérios para síndrome pós-trombótica).", quando: { todos: [{ campo: "incl", igual: true }, { campo: "grau", igual: "ausente" }] } }
-  ],
-  resumo: [
-    { titulo: "Como pontuar", texto: "Cinco sintomas e seis sinais, cada um de 0 (ausente) a 3 (grave); soma de 0 a 33. Avaliar a perna com TVP prévia, de preferência em duas consultas.",
-      tabela: { cabecalho: ["Pontos", "Síndrome pós-trombótica"], linhas: [
-        ["0–4", "Ausente"], ["5–9", "Leve"], ["10–14", "Moderada"], ["≥ 15 ou úlcera venosa", "Grave"] ] } },
-    { titulo: "Itens", itens: [
-      "Sintomas: dor, cãibras, sensação de peso, parestesia, prurido.",
-      "Sinais: edema pré-tibial, endurecimento da pele, hiperpigmentação, rubor, ectasia venosa, dor à compressão da panturrilha." ] },
-    { titulo: "Doppler na sequela de TVP", itens: [
-      "Crônico: veia de calibre normal ou reduzido, material ecogênico aderido à parede, recanalização parcial, sinéquias e colaterais.",
-      "Agudo: veia distendida, trombo hipoecoico e não compressível. Trombo agudo sobre crônico é comum: descreva os dois.",
-      "Refluxo profundo: > 1 s nas veias femorais e poplítea; > 0,5 s nas veias da perna.",
-      "Obstrução residual e refluxo poplíteo se associam a síndrome pós-trombótica mais grave." ] }
-  ],
-  referencias: [
-    "Villalta S, Bagatella P, Piccioli A, Lensing AWA, Prins MH, Prandoni P. Assessment of validity and reproducibility of a clinical scale for the post-thrombotic syndrome. Haemostasis. 1994;24:158a.",
-    "Kahn SR, Partsch H, Vedantham S, Prandoni P, Kearon C. Definition of post-thrombotic syndrome of the leg for use in clinical investigations: a recommendation for standardization. J Thromb Haemost. 2009;7(5):879-883.",
-    "Kahn SR, Comerota AJ, Cushman M, et al. The postthrombotic syndrome: evidence-based prevention, diagnosis, and treatment strategies: a scientific statement from the American Heart Association. Circulation. 2014;130(18):1636-1661.",
-    "Lurie F, Comerota A, Eklof B, et al. Multicenter assessment of venous reflux by duplex ultrasound. J Vasc Surg. 2012;55(2):437-445."
-  ],
-  casos: [
-    { entrada: {}, espera: { vill: 0, grau: "ausente" }, contem: "sem critérios para síndrome pós-trombótica" },
-    { entrada: { dor: "leve", peso: "moderado", edema: "leve" }, espera: { vill: 4, grau: "ausente" } },
-    { entrada: { dor: "leve", peso: "moderado", edema: "moderado" }, espera: { vill: 5, grau: "leve" }, contem: "síndrome pós-trombótica leve" },
-    { entrada: { dor: "moderado", peso: "moderado", edema: "moderado", hiperpig: "moderado", ectasia: "moderado" }, espera: { vill: 10, grau: "moderada" } },
-    { entrada: { dor: "grave", peso: "grave", edema: "grave", hiperpig: "grave", ectasia: "moderado", endur: "moderado" }, espera: { vill: 16, grau: "grave" } },
-    { entrada: { dor: "leve", ulcera: true }, espera: { vill: 1, grau: "grave" }, contem: "com úlcera venosa" },
-    { entrada: { lado: "à direita", veias: ["femoral comum", "poplítea"], aspecto: "parcial", refl: true, incl: false }, espera: {},
-      contem: "Alterações pós-trombóticas crônicas nas veias femoral comum, poplítea à direita." }
-  ]
-});
-
 /* Calculadora própria: nódulo adrenal incidental (ACR 2017) com washout na TC e desvio químico na RM. Conteúdo escrito a partir das diretrizes primárias. Medidas em mm. */
 (globalThis.tutuCalcs ||= []).push({
   id: "adrenal-incidental", titulo: "Nódulo adrenal incidental — ACR 2017, washout e desvio químico", aba: "Incidentalomas", grupo: "Abdome", modalidade: "TC/RM",
@@ -28995,6 +28863,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
 
 /* Calculadora própria: medidas normais em US pediátrico por idade. Conteúdo escrito a partir das publicações primárias; regras por faixa etária geradas a partir das tabelas. */
 (globalThis.tutuCalcs ||= []).push({
+  fraseLinhas: true,
   id: "normais-pediatricos",
   titulo: "Medidas normais em US pediátrico",
   aba: "Plantão",
@@ -29924,7 +29793,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     { entrada: { t1: "isointenso a hipointenso", t2: "hiperintenso" }, espera: { fase: "hiperaguda", tempo: "menos de 24 horas" } },
     { entrada: { t1: "isointenso a hipointenso", t2: "hipointenso", local: "no tálamo esquerdo", maior: 32, menor: 21, terceiro: 25, edema: "presente", vent: true },
       espera: { fase: "aguda", produto: "desoxi-hemoglobina intracelular", vol: 8.4 },
-      contem: "Hemorragia intraparenquimatosa no tálamo esquerdo, medindo 32 x 21 x 25 mm (volume estimado de 8,4 mL pelo método ABC/2).\nEm T1, apresenta sinal isointenso a hipointenso; em T2, sinal hipointenso.\nEstá envolta por edema vasogênico e apresenta extensão para o sistema ventricular." },
+      contem: "Hemorragia intraparenquimatosa no tálamo esquerdo, medindo 32 x 21 x 25 mm (volume estimado de 8,4 mL pelo método ABC/2). Em T1, apresenta sinal isointenso a hipointenso; em T2, sinal hipointenso. Está envolta por edema vasogênico e apresenta extensão para o sistema ventricular." },
     { entrada: { t1: "hiperintenso", t2: "hipointenso", maior: 40, menor: 30 }, espera: { fase: "subaguda precoce", vol: "" }, contem: "Hemorragia intraparenquimatosa [<>], medindo 40 x 30 mm." },
     { entrada: { t1: "isointenso no centro e hiperintenso na periferia", t2: "hipointenso" }, espera: { fase: "subaguda precoce", tempo: "3 a 7 dias" } },
     { entrada: { t1: "hiperintenso", t2: "hiperintenso", edema: "ausente" }, espera: { fase: "subaguda tardia", produto: "meta-hemoglobina extracelular" }, contem: "Sem edema perilesional significativo." },
@@ -29942,6 +29811,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
 
 /* Calculadora própria: CAD-RADS 2.0 (angio-TC de coronárias). Conteúdo escrito a partir do consenso primário (SCCT/ACR/NASCI e sociedades). */
 (globalThis.tutuCalcs ||= []).push({
+  fraseLinhas: true,
   id: "cadrads", titulo: "CAD-RADS 2.0 — angio-TC de coronárias", aba: "Calculadoras", grupo: "Vascular", modalidade: "TC",
   palavras: "cad rads coronaria angiotomografia coronariana estenose placa alto risco hrp carga de placa calcio stent enxerto ffr-tc dor toracica",
   versao: "Cury RC et al., 2022 (CAD-RADS 2.0)",
@@ -30968,6 +30838,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
 
 /* Calculadora própria: volume ovariano por fase da vida e morfologia ovariana policística (Rotterdam 2003 / diretriz internacional 2023). Conteúdo escrito a partir das publicações primárias. */
 (globalThis.tutuCalcs ||= []).push({
+  fraseLinhas: true,
   id: "vol-ovario", titulo: "Volume ovariano e morfologia policística (PCOM)", aba: "Calculadoras", grupo: "Pelve", modalidade: "US",
   palavras: "ovario ovário volume ovarios policisticos sop pcom rotterdam contagem folicular fnpo fnps folículos menopausa pos-menopausa pre-menarca puberdade",
   versao: "Teede HJ et al., Diretriz internacional de SOP 2023; Rotterdam 2003; Pavlik 2000",
@@ -31277,19 +31148,19 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
   ]
 });
 
-/* Calculadora própria: colecistite aguda no US + critérios de Tóquio 2018 (TG18). Conteúdo escrito a partir das diretrizes primárias. */
+/* Calculadora própria: colecistite aguda no US. Conteúdo escrito a partir das diretrizes primárias. */
 (globalThis.tutuCalcs ||= []).push({
-  id: "colecistite", titulo: "Colecistite aguda — US e Tóquio 2018", aba: "Plantão", grupo: "Abdome", modalidade: "US",
-  palavras: "colecistite vesicula biliar murphy calculo impactado colelitiase toquio tokyo tg18 gangrenosa enfisematosa perfuracao alitiasica plantao",
-  versao: "Tokyo Guidelines 2018 (Yokoe M et al., J Hepatobiliary Pancreat Sci 2018) + ACR Appropriateness Criteria",
-  aviso: "O US sugere colecistite; o diagnóstico de Tóquio exige sinais locais + sistêmicos + imagem. Murphy ultrassonográfico perde valor após analgesia. Em paciente crítico sem cálculos, pense em colecistite alitiásica.",
+  id: "colecistite", titulo: "Colecistite aguda — US", aba: "Plantão", grupo: "Abdome", modalidade: "US",
+  palavras: "colecistite vesicula biliar murphy calculo impactado colelitiase gangrenosa enfisematosa perfuracao alitiasica plantao",
+  versao: "ACR Appropriateness Criteria (dor no hipocôndrio direito) e sinais ecográficos clássicos",
+  aviso: "Murphy ultrassonográfico perde valor após analgesia. Em paciente crítico sem cálculos, pense em colecistite alitiásica.",
   secoes: [
     { id: "v", titulo: "Vesícula biliar", campos: [
       { id: "dist", rotulo: "Distensão", tipo: "select", opcoes: [
         { valor: "normodistendida", rotulo: "Normal" },
         { valor: "sobredistendida", rotulo: "Sobredistendida", ajuda: "Diâmetro transverso > 40 mm ou longitudinal > 80 mm (hidropisia); conta como sinal de colecistite." },
         { valor: "pouco distendida", rotulo: "Pouco distendida", ajuda: "Vesícula contraída (pós-prandial) simula espessamento parietal: confirme o jejum." }] },
-      { id: "parede", rotulo: "Espessura da parede", tipo: "numero", unidade: "mm", ajuda: "Medir na parede anterior, em corte transversal. Espessada ≥ 3 mm (Tóquio usa > 4 mm)." },
+      { id: "parede", rotulo: "Espessura da parede", tipo: "numero", unidade: "mm", ajuda: "Medir na parede anterior, em corte transversal. Espessada ≥ 3 mm." },
       { id: "delam", rotulo: "Parede estratificada / edema (halo hipoecogênico)", tipo: "check", ajuda: "Camada hipoecogênica intramural (sonolucente) ou estrias: edema da parede." },
       { id: "calc", rotulo: "Cálculos", tipo: "select", opcoes: [
         { valor: "", rotulo: "Ausentes" },
@@ -31318,25 +31189,6 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
         { valor: "abscesso hepático adjacente", rotulo: "Abscesso hepático" }] },
       { id: "critico", rotulo: "Paciente crítico (UTI, jejum prolongado, NPT, pós-operatório)", tipo: "check", ajuda: "Contexto típico da colecistite alitiásica; sem cálculos, dois ou mais sinais já levantam a suspeita." },
       { id: "coled", rotulo: "Colédoco", tipo: "numero", unidade: "mm" }
-    ] },
-    { id: "tg", titulo: "Critérios de Tóquio 2018 (clínica)", campos: [
-      { id: "tgA", rotulo: "A — sinais locais", tipo: "multi", opcoes: [
-        { valor: "sinal de Murphy clínico", rotulo: "Murphy clínico" },
-        { valor: "dor, massa ou defesa no hipocôndrio direito", rotulo: "Dor/massa/defesa no HD" }] },
-      { id: "tgB", rotulo: "B — sinais sistêmicos", tipo: "multi", opcoes: [
-        { valor: "febre", rotulo: "Febre" }, { valor: "PCR elevada", rotulo: "PCR elevada" }, { valor: "leucocitose", rotulo: "Leucocitose" }] },
-      { id: "tgII", rotulo: "Grau II (moderada)", tipo: "multi", opcoes: [
-        { valor: "leucócitos acima de 18.000/mm³", rotulo: "Leucócitos > 18.000" },
-        { valor: "massa dolorosa palpável no hipocôndrio direito", rotulo: "Massa palpável" },
-        { valor: "sintomas há mais de 72 horas", rotulo: "> 72 h de sintomas" }] },
-      { id: "tgIII", rotulo: "Grau III (disfunção orgânica)", tipo: "multi", opcoes: [
-        { valor: "cardiovascular", rotulo: "Cardiovascular", ajuda: "Hipotensão com dopamina ≥ 5 µg/kg/min ou qualquer dose de noradrenalina." },
-        { valor: "neurológica", rotulo: "Neurológica", ajuda: "Rebaixamento do nível de consciência." },
-        { valor: "respiratória", rotulo: "Respiratória", ajuda: "PaO2/FiO2 < 300." },
-        { valor: "renal", rotulo: "Renal", ajuda: "Oligúria ou creatinina > 2,0 mg/dL." },
-        { valor: "hepática", rotulo: "Hepática", ajuda: "RNI > 1,5." },
-        { valor: "hematológica", rotulo: "Hematológica", ajuda: "Plaquetas < 100.000/mm³." }] },
-      { id: "incluirTG", rotulo: "Incluir Tóquio na conclusão", tipo: "check" }
     ] }
   ],
   calculos: [
@@ -31354,42 +31206,34 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
       { quando: { todos: [{ campo: "calc", preenchido: true }, { campo: "sec", minimo: 1 }] }, resultado: "colecistite possível" },
       { quando: { campo: "calc", preenchido: true }, resultado: "colelitíase" },
       { quando: { campo: "sec", minimo: 1 }, resultado: "inespecífico" }
-    ], padrao: "sem colecistite" },
-    { id: "tgDx", rotulo: "Tóquio", tipo: "regras", regras: [
-      { quando: { todos: [{ campo: "tgA", preenchido: true }, { campo: "tgB", preenchido: true }, { campo: "us", em: ["colecistite complicada", "colecistite aguda"] }] }, resultado: "definitivo" },
-      { quando: { todos: [{ campo: "tgA", preenchido: true }, { campo: "tgB", preenchido: true }] }, resultado: "suspeito" }
-    ] },
-    { id: "tgGrau", rotulo: "Grau", tipo: "regras", regras: [
-      { quando: { todos: [{ campo: "tgDx", preenchido: true }, { campo: "tgIII", preenchido: true }] }, resultado: "III (grave)" },
-      { quando: { todos: [{ campo: "tgDx", preenchido: true }, { algum: [{ campo: "tgII", preenchido: true }, { campo: "comp", preenchido: true }] }] }, resultado: "II (moderada)" },
-      { quando: { campo: "tgDx", preenchido: true }, resultado: "I (leve)" }
-    ] }
+    ], padrao: "sem colecistite" }
   ],
   frases: [
     { modelo: "Vesícula biliar {{dist}}, com paredes espessadas ({{parede}} mm) e estratificadas.", quando: { todos: [{ campo: "parede", minimo: 3 }, { campo: "delam", igual: true }] } },
     { modelo: "Vesícula biliar {{dist}}, com paredes espessadas ({{parede}} mm).", quando: { todos: [{ campo: "parede", minimo: 3 }, { campo: "delam", igual: false }] } },
-    { modelo: "Vesícula biliar {{dist}}, de paredes finas ({{parede}} mm).", quando: { campo: "parede", menor: 3 } },
+    { modelo: "Vesícula biliar {{dist}}, com paredes finas ({{parede}} mm).", quando: { campo: "parede", menor: 3 } },
     { modelo: "Vesícula biliar {{dist}}.", quando: { nao: { campo: "parede", preenchido: true } } },
-    { modelo: "Cálculo no interior da vesícula biliar, móvel à mudança de decúbito, produzindo sombra acústica posterior, medindo {{calcTam}} mm.", quando: { todos: [{ campo: "calc", igual: "móveis" }, { campo: "calcNum", igual: "único" }] } },
-    { modelo: "Cálculo no interior da vesícula biliar, móvel à mudança de decúbito, produzindo sombra acústica posterior.", quando: { todos: [{ campo: "calc", igual: "móveis" }, { campo: "calcNum", igual: "único" }, { nao: { campo: "calcTam", preenchido: true } }] } },
-    { modelo: "Múltiplos cálculos no interior da vesícula biliar, móveis à mudança de decúbito, produzindo sombra acústica posterior, o maior medindo {{calcTam}} mm.", quando: { todos: [{ campo: "calc", igual: "móveis" }, { campo: "calcNum", igual: "múltiplos" }] } },
-    { modelo: "Múltiplos cálculos no interior da vesícula biliar, móveis à mudança de decúbito, produzindo sombra acústica posterior.", quando: { todos: [{ campo: "calc", igual: "móveis" }, { campo: "calcNum", igual: "múltiplos" }, { nao: { campo: "calcTam", preenchido: true } }] } },
-    { modelo: "Cálculo impactado no colo/infundíbulo da vesícula biliar, imóvel à mudança de decúbito, medindo {{calcTam}} mm.", quando: { campo: "calc", igual: "impactado" } },
-    { modelo: "Cálculo impactado no colo/infundíbulo da vesícula biliar, imóvel à mudança de decúbito.", quando: { todos: [{ campo: "calc", igual: "impactado" }, { nao: { campo: "calcTam", preenchido: true } }] } },
-    { modelo: "Cálculo no ducto cístico, medindo {{calcTam}} mm.", quando: { campo: "calc", igual: "cístico" } },
-    { modelo: "Cálculo no ducto cístico.", quando: { todos: [{ campo: "calc", igual: "cístico" }, { nao: { campo: "calcTam", preenchido: true } }] } },
-    { modelo: "Outros cálculos móveis no interior da vesícula biliar.", quando: { todos: [{ campo: "calc", em: ["impactado", "cístico"] }, { campo: "calcNum", igual: "múltiplos" }] } },
-    { modelo: "Lama biliar no interior da vesícula biliar.", quando: { campo: "lama", igual: true } },
+    { junto: true, modelo: ", com cálculo no seu interior, móvel à mudança de decúbito, produzindo sombra acústica posterior, medindo {{calcTam}} mm.", quando: { todos: [{ campo: "calc", igual: "móveis" }, { campo: "calcNum", igual: "único" }] } },
+    { junto: true, modelo: ", com cálculo no seu interior, móvel à mudança de decúbito, produzindo sombra acústica posterior.", quando: { todos: [{ campo: "calc", igual: "móveis" }, { campo: "calcNum", igual: "único" }, { nao: { campo: "calcTam", preenchido: true } }] } },
+    { junto: true, modelo: ", com múltiplos cálculos no seu interior, móveis à mudança de decúbito, produzindo sombra acústica posterior, o maior medindo {{calcTam}} mm.", quando: { todos: [{ campo: "calc", igual: "móveis" }, { campo: "calcNum", igual: "múltiplos" }] } },
+    { junto: true, modelo: ", com múltiplos cálculos no seu interior, móveis à mudança de decúbito, produzindo sombra acústica posterior.", quando: { todos: [{ campo: "calc", igual: "móveis" }, { campo: "calcNum", igual: "múltiplos" }, { nao: { campo: "calcTam", preenchido: true } }] } },
+    { junto: true, modelo: ", com cálculo fixo no colo/infundíbulo, imóvel à mudança de decúbito, medindo {{calcTam}} mm.", quando: { campo: "calc", igual: "impactado" } },
+    { junto: true, modelo: ", com cálculo fixo no colo/infundíbulo, imóvel à mudança de decúbito.", quando: { todos: [{ campo: "calc", igual: "impactado" }, { nao: { campo: "calcTam", preenchido: true } }] } },
+    { junto: true, modelo: ", com cálculo no ducto cístico, medindo {{calcTam}} mm.", quando: { campo: "calc", igual: "cístico" } },
+    { junto: true, modelo: ", com cálculo no ducto cístico.", quando: { todos: [{ campo: "calc", igual: "cístico" }, { nao: { campo: "calcTam", preenchido: true } }] } },
+    { junto: true, modelo: " e outros cálculos móveis no seu interior.", quando: { todos: [{ campo: "calc", em: ["impactado", "cístico"] }, { campo: "calcNum", igual: "múltiplos" }] } },
+    { junto: true, modelo: ", além de lama biliar.", quando: { todos: [{ campo: "lama", igual: true }, { campo: "calc", preenchido: true }] } },
+    { junto: true, modelo: ", com lama biliar no seu interior.", quando: { todos: [{ campo: "lama", igual: true }, { nao: { campo: "calc", preenchido: true } }] } },
     { modelo: "Sinal de Murphy ultrassonográfico positivo.", quando: { campo: "murphy", igual: "positivo" } },
     { modelo: "Sinal de Murphy ultrassonográfico negativo.", quando: { campo: "murphy", igual: "negativo" } },
     { modelo: "Pesquisa do sinal de Murphy ultrassonográfico prejudicada (paciente sob analgesia).", quando: { campo: "murphy", igual: "prejudicado" } },
-    { modelo: "Finas lâminas líquidas adjacentes à vesícula biliar.", quando: { campo: "liq", igual: true } },
     { modelo: "Hiperemia parietal ao estudo Doppler colorido.", quando: { campo: "hip", igual: true } },
+    { modelo: "Finas lâminas líquidas adjacentes à vesícula biliar.", quando: { campo: "liq", igual: true } },
     { modelo: "Parede vesicular irregular e assimétrica, com membranas ecogênicas intraluminais e áreas sem fluxo ao Doppler, sugerindo gangrena.", quando: { campo: "comp", igual: "sinais de gangrena parietal" } },
     { modelo: "Focos ecogênicos com reverberação/sombra suja na parede e na luz vesicular, compatíveis com gás.", quando: { campo: "comp", igual: "gás na parede ou na luz vesicular (forma enfisematosa)" } },
     { modelo: "Falha focal da parede vesicular, com coleção pericolecística adjacente, medindo [<>] mm.", quando: { campo: "comp", igual: "sinais de perfuração e coleção pericolecística" } },
     { modelo: "Coleção no parênquima hepático adjacente ao leito vesicular, medindo [<>] mm, sugestiva de abscesso.", quando: { campo: "comp", igual: "abscesso hepático adjacente" } },
-    { modelo: "Colédoco com calibre de {{coled}} mm." }
+    { paragrafo: true, modelo: "Colédoco com calibre de {{coled}} mm." }
   ],
   conclusao: [
     { modelo: "Colecistite aguda {{lit}} complicada, com {{comp}}.", quando: { campo: "us", igual: "colecistite complicada" } },
@@ -31397,33 +31241,21 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     { modelo: "Colelitíase com sinais inflamatórios discretos na vesícula biliar; colecistite aguda incipiente não pode ser excluída (correlacionar com a clínica).", quando: { campo: "us", igual: "colecistite possível" } },
     { modelo: "Colelitíase, sem sinais ecográficos de colecistite aguda.", quando: { campo: "us", igual: "colelitíase" } },
     { modelo: "Alterações inespecíficas da vesícula biliar, sem cálculos, de provável natureza reacional (correlacionar com a clínica).", quando: { campo: "us", igual: "inespecífico" } },
-    { modelo: "Vesícula biliar sem sinais ecográficos de colecistite aguda.", quando: { campo: "us", igual: "sem colecistite" } },
-    { modelo: "Critérios de Tóquio 2018: diagnóstico {{tgDx}}; gravidade grau {{tgGrau}}.", quando: { campo: "incluirTG", igual: true } }
+    { modelo: "Vesícula biliar sem sinais ecográficos de colecistite aguda.", quando: { campo: "us", igual: "sem colecistite" } }
   ],
   resumo: [
     { titulo: "Sinais no US", itens: [
       "Maior peso: cálculo impactado no colo/infundíbulo ou no cístico e Murphy ultrassonográfico positivo (cálculo + Murphy tem alto valor preditivo positivo).",
-      "Sinais de apoio: parede ≥ 3 mm (Tóquio: > 4 mm), parede estratificada, distensão (> 40 mm transverso / > 80 mm longitudinal), líquido pericolecístico, hiperemia ao Doppler, lama.",
+      "Sinais de apoio: parede ≥ 3 mm, parede estratificada, distensão (> 40 mm transverso / > 80 mm longitudinal), líquido pericolecístico, hiperemia ao Doppler, lama.",
       "Espessamento parietal isolado é inespecífico: hepatite, hipoalbuminemia, insuficiência cardíaca, cirrose, ascite, vesícula contraída.",
       "Alitiásica: paciente crítico sem cálculos com distensão, parede espessada, lama e líquido; considerar colecistostomia." ] },
     { titulo: "Complicações", itens: [
       "Gangrenosa: parede irregular/assimétrica, membranas intraluminais, ausência de fluxo; Murphy pode ser negativo pela necrose.",
       "Enfisematosa: gás na parede/luz (diabéticos, idosos); TC confirma. Risco alto de perfuração.",
       "Perfuração: falha da parede, coleção pericolecística ou abscesso hepático; a TC define melhor.",
-      "Na dúvida sobre complicação ou no exame limitado, a TC com contraste ajuda." ] },
-    { titulo: "Tóquio 2018 — diagnóstico", tabela: { cabecalho: ["Critério", "Itens"], linhas: [
-      ["A — local", "Murphy clínico; dor, massa ou defesa no hipocôndrio direito"],
-      ["B — sistêmico", "Febre; PCR elevada; leucocitose"],
-      ["C — imagem", "Achados de colecistite aguda (US, TC, RM ou cintilografia)"],
-      ["Suspeito", "1 de A + 1 de B"],
-      ["Definitivo", "1 de A + 1 de B + C"] ] } },
-    { titulo: "Tóquio 2018 — gravidade", tabela: { cabecalho: ["Grau", "Critérios"], linhas: [
-      ["III (grave)", "Disfunção orgânica: cardiovascular, neurológica, respiratória (P/F < 300), renal (Cr > 2,0), hepática (RNI > 1,5), hematológica (plaquetas < 100.000)"],
-      ["II (moderada)", "Leucócitos > 18.000; massa palpável; > 72 h; inflamação local acentuada (gangrenosa, enfisematosa, abscesso, peritonite biliar)"],
-      ["I (leve)", "Nenhum critério de II ou III"] ] } }
+      "Na dúvida sobre complicação ou no exame limitado, a TC com contraste ajuda." ] }
   ],
   referencias: [
-    "Yokoe M, Hata J, Takada T, et al. Tokyo Guidelines 2018: diagnostic criteria and severity grading of acute cholecystitis (with videos). J Hepatobiliary Pancreat Sci. 2018;25(1):41-54.",
     "Expert Panel on Gastrointestinal Imaging; Peterson CM, McNamara MM, et al. ACR Appropriateness Criteria® Right Upper Quadrant Pain. J Am Coll Radiol. 2019;16(5S):S235-S243.",
     "Ralls PW, Colletti PM, Lapin SA, et al. Real-time sonography in suspected acute cholecystitis: prospective evaluation of primary and secondary signs. Radiology. 1985;155(3):767-771."
   ],
@@ -31431,10 +31263,10 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     { entrada: { dist: "sobredistendida", parede: 5, delam: true, calc: "impactado", calcNum: "múltiplos", calcTam: 14, murphy: "positivo", liq: true }, espera: { us: "colecistite aguda", sec: 4 }, contem: "Aspectos sugestivos de colecistite aguda litiásica." },
     { entrada: { parede: 2, calc: "móveis", calcNum: "múltiplos", calcTam: 9, murphy: "negativo" }, espera: { us: "colelitíase", sec: 0 }, contem: "o maior medindo 9 mm" },
     { entrada: { parede: 3, calc: "móveis", calcNum: "único", murphy: "negativo" }, espera: { us: "colecistite possível" } },
-    { entrada: { parede: 6, calc: "móveis", comp: ["sinais de gangrena parietal"], tgA: ["dor, massa ou defesa no hipocôndrio direito"], tgB: ["febre"], incluirTG: true }, espera: { us: "colecistite complicada", tgDx: "definitivo", tgGrau: "II (moderada)" }, contem: "Colecistite aguda litiásica complicada, com sinais de gangrena parietal." },
-    { entrada: { dist: "sobredistendida", parede: 4, liq: true, critico: true, tgA: ["sinal de Murphy clínico"], tgB: ["leucocitose"], tgIII: ["renal"], incluirTG: true }, espera: { us: "colecistite aguda", lit: "alitiásica", tgGrau: "III (grave)" }, contem: "colecistite aguda alitiásica" },
+    { entrada: { parede: 6, calc: "móveis", comp: ["sinais de gangrena parietal"] }, espera: { us: "colecistite complicada" }, contem: "Colecistite aguda litiásica complicada, com sinais de gangrena parietal." },
+    { entrada: { dist: "sobredistendida", parede: 4, liq: true, critico: true }, espera: { us: "colecistite aguda", lit: "alitiásica" }, contem: "colecistite aguda alitiásica" },
     { entrada: { parede: 5, dist: "pouco distendida" }, espera: { us: "inespecífico" } },
-    { entrada: { parede: 2, tgA: ["sinal de Murphy clínico"], tgB: ["febre"], incluirTG: true }, espera: { us: "sem colecistite", tgDx: "suspeito", tgGrau: "I (leve)" }, contem: "Vesícula biliar sem sinais ecográficos de colecistite aguda." }
+    { entrada: { parede: 2 }, espera: { us: "sem colecistite" }, contem: "Vesícula biliar sem sinais ecográficos de colecistite aguda." }
   ]
 });
 
@@ -31930,84 +31762,6 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
   ]
 });
 
-/* Calculadora própria: MELD 3.0 (com MELD-Na para comparação). Conteúdo escrito a partir das publicações primárias. */
-(globalThis.tutuCalcs ||= []).push({
-  id: "meld3", titulo: "MELD 3.0 — gravidade da hepatopatia crônica", aba: "Calculadoras", grupo: "Abdome", modalidade: "Clínico",
-  palavras: "meld meld3 meld-na meld na cirrose hepatopatia cronica transplante figado tips bilirrubina inr creatinina sodio albumina mortalidade",
-  versao: "Kim WR et al., Gastroenterology 2021 (MELD 3.0); OPTN 2016 (MELD-Na)",
-  aviso: "Escore laboratorial para adultos (≥ 12 anos) com hepatopatia crônica. Use exames do mesmo dia. Não substitui a avaliação do hepatologista nem as exceções de MELD (ex.: carcinoma hepatocelular).",
-  secoes: [
-    { id: "lab", titulo: "Exames", campos: [
-      { id: "sexo", rotulo: "Sexo", tipo: "select", opcoes: [
-        { valor: "", rotulo: "—" }, { valor: "feminino", rotulo: "Feminino", ajuda: "Soma 1,33 ponto: a creatinina subestima a disfunção renal na mulher." },
-        { valor: "masculino", rotulo: "Masculino" }] },
-      { id: "bili", rotulo: "Bilirrubina total", tipo: "numero", unidade: "mg/dL", precisao: 2, ajuda: "Valores abaixo de 1,0 entram como 1,0." },
-      { id: "inr", rotulo: "INR", tipo: "numero", precisao: 2, ajuda: "Valores abaixo de 1,0 entram como 1,0. Anticoagulação oral falseia o INR." },
-      { id: "cr", rotulo: "Creatinina", tipo: "numero", unidade: "mg/dL", precisao: 2, ajuda: "Limites 1,0 a 3,0 mg/dL. Em diálise, preencha o valor atual e marque a caixa abaixo." },
-      { id: "dial", rotulo: "Diálise ≥ 2 vezes na última semana ou hemodiálise contínua ≥ 24 h", tipo: "check",
-        ajuda: "Com diálise, a creatinina passa a valer 3,0 no MELD 3.0 (4,0 no MELD-Na)." },
-      { id: "na", rotulo: "Sódio", tipo: "numero", unidade: "mEq/L", ajuda: "Limites 125 a 137 mEq/L: valores fora entram no limite." },
-      { id: "alb", rotulo: "Albumina", tipo: "numero", unidade: "g/dL", precisao: 1, ajuda: "Limites 1,5 a 3,5 g/dL. Albumina infundida recentemente eleva o valor e reduz o escore." },
-      { id: "concl", rotulo: "Incluir o escore na conclusão", tipo: "check" }
-    ] }
-  ],
-  calculos: [
-    { id: "fem", tipo: "regras", regras: [{ quando: { campo: "sexo", igual: "feminino" }, resultado: 1 }, { quando: { campo: "sexo", igual: "masculino" }, resultado: 0 }] },
-    { id: "lb", tipo: "formula", formula: "ln(max(1, bili))", entradas: ["bili"] },
-    { id: "li", tipo: "formula", formula: "ln(max(1, inr))", entradas: ["inr"] },
-    { id: "lc", tipo: "formula", formula: "ln(min(3, max(1, cr + 3 * dial)))", entradas: ["cr", "dial"] },
-    { id: "nab", tipo: "formula", formula: "137 - min(137, max(125, na))", entradas: ["na"] },
-    { id: "alb3", tipo: "formula", formula: "3.5 - min(3.5, max(1.5, alb))", entradas: ["alb"] },
-    { id: "meld3", rotulo: "MELD 3.0", tipo: "formula",
-      formula: "min(40, round(1.33 * fem + 4.56 * lb + 0.82 * nab - 0.24 * nab * lb + 9.09 * li + 11.14 * lc + 1.85 * alb3 - 1.83 * alb3 * lc + 6))",
-      entradas: ["fem", "lb", "li", "lc", "nab", "alb3"] },
-    { id: "mort90", rotulo: "Mortalidade em 90 dias (%)", tipo: "formula", formula: "round(100 - 100 * pow(0.946, exp(0.17698 * meld3 - 3.56)), 1)", entradas: ["meld3"], precisao: 1 },
-    { id: "meldi", tipo: "formula", formula: "round(10 * round(0.957 * ln(min(4, max(1, cr + 4 * dial))) + 0.378 * lb + 1.120 * li + 0.643, 1))", entradas: ["cr", "dial", "lb", "li"] },
-    { id: "w11", tipo: "regras", regras: [{ quando: { campo: "meldi", maior: 11 }, resultado: 1 }, { quando: { campo: "meldi", maximo: 11 }, resultado: 0 }] },
-    { id: "meldna", rotulo: "MELD-Na", tipo: "formula", formula: "min(40, round(meldi + w11 * (1.32 * nab - 0.033 * meldi * nab)))", entradas: ["meldi", "w11", "nab"] },
-    { id: "faixa", tipo: "regras", regras: [
-      { quando: { campo: "meld3", minimo: 30 }, resultado: "muito alta" },
-      { quando: { campo: "meld3", minimo: 20 }, resultado: "alta" },
-      { quando: { campo: "meld3", minimo: 15 }, resultado: "intermediária" },
-      { quando: { campo: "meld3", minimo: 6 }, resultado: "baixa" }] }
-  ],
-  frases: [
-    { modelo: "MELD 3.0 calculado: {{meld3}} (bilirrubina total {{bili}} mg/dL, INR {{inr}}, creatinina {{cr}} mg/dL, sódio {{na}} mEq/L e albumina {{alb}} g/dL), com mortalidade estimada em 90 dias de {{mort90}}%." },
-    { modelo: "Paciente em diálise (creatinina considerada 3,0 mg/dL).", quando: { todos: [{ campo: "dial", igual: true }, { campo: "meld3", preenchido: true }] } }
-  ],
-  conclusao: [
-    { modelo: "MELD 3.0 de {{meld3}} (gravidade {{faixa}}).", quando: { campo: "concl", igual: true } }
-  ],
-  resumo: [
-    { titulo: "Fórmula", itens: [
-      "MELD 3.0 = 1,33 × (mulher) + 4,56 × ln(bilirrubina) + 0,82 × (137 − Na) − 0,24 × (137 − Na) × ln(bilirrubina) + 9,09 × ln(INR) + 11,14 × ln(creatinina) + 1,85 × (3,5 − albumina) − 1,83 × (3,5 − albumina) × ln(creatinina) + 6, arredondado; teto 40.",
-      "Limites: bilirrubina, INR e creatinina mínimos de 1,0; creatinina máxima 3,0 (diálise = 3,0); sódio 125–137; albumina 1,5–3,5.",
-      "Sobrevida em 90 dias = 0,946 ^ exp(0,17698 × MELD 3.0 − 3,56).",
-      "MELD-Na (OPTN 2016): MELD = 10 × [0,957 × ln(Cr) + 0,378 × ln(bili) + 1,120 × ln(INR) + 0,643]; se > 11, soma 1,32 × (137 − Na) − 0,033 × MELD × (137 − Na). Creatinina até 4,0." ] },
-    { titulo: "Na prática", tabela: { cabecalho: ["MELD", "Leitura"], linhas: [
-      ["< 15", "Benefício do transplante em geral não supera o risco; seguimento"],
-      ["≥ 15", "Encaminhar para avaliação de transplante"],
-      ["> 18–20", "Maior mortalidade após TIPS eletivo (dados com MELD clássico)"],
-      ["≥ 30", "Mortalidade em 90 dias muito alta; prioridade em lista"] ] } },
-    { titulo: "Por que o 3.0", itens: [
-      "Acrescenta sexo feminino e albumina, e muda os pesos de sódio e creatinina; reclassifica cerca de 1 em cada 12 candidatos para cima.",
-      "Adotado para alocação de fígados nos EUA desde 2023; no Brasil a lista ainda usa MELD/MELD-Na: confira a regra local." ] }
-  ],
-  referencias: [
-    "Kim WR, Mannalithara A, Heimbach JK, et al. MELD 3.0: The Model for End-Stage Liver Disease Updated for the Modern Era. Gastroenterology. 2021;161(6):1887-1895.e4.",
-    "Kim WR, Biggins SW, Kremers WK, et al. Hyponatremia and mortality among patients on the liver-transplant waiting list. N Engl J Med. 2008;359(10):1018-1026.",
-    "Malinchoc M, Kamath PS, Gordon FD, et al. A model to predict poor survival in patients undergoing transjugular intrahepatic portosystemic shunts. Hepatology. 2000;31(4):864-871."
-  ],
-  casos: [
-    { entrada: { sexo: "masculino", bili: 0.8, inr: 0.9, cr: 0.7, na: 140, alb: 4 }, espera: { meld3: 6, meldna: 6 } },
-    { entrada: { sexo: "feminino", bili: 0.8, inr: 0.9, cr: 0.7, na: 140, alb: 4 }, espera: { meld3: 7 } },
-    { entrada: { sexo: "masculino", bili: 2, inr: 1.5, cr: 1.2, na: 132, alb: 2.8 }, espera: { meld3: 19, meldna: 19, mort90: 4.5, faixa: "intermediária" } },
-    { entrada: { sexo: "feminino", bili: 8, inr: 2.5, cr: 2.5, na: 124, alb: 2, concl: true }, espera: { meld3: 39, meldna: 36, faixa: "muito alta" }, contem: "MELD 3.0 de 39" },
-    { entrada: { sexo: "masculino", bili: 30, inr: 5, cr: 1.5, dial: true, na: 120, alb: 1.2 }, espera: { meld3: 40, meldna: 40 }, contem: "diálise" },
-    { entrada: { bili: 2, inr: 1.5, cr: 1.2, na: 132, alb: 2.8 }, espera: { meld3: "" } }
-  ]
-});
-
 /* Calculadora própria: quantificação de esteatose hepática na TC e na RM (PDFF). Conteúdo escrito a partir da literatura primária. */
 (globalThis.tutuCalcs ||= []).push({
   id: "esteatose", titulo: "Esteatose hepática — TC e RM (PDFF)", aba: "Calculadoras", grupo: "Abdome", modalidade: "TC/RM",
@@ -32344,7 +32098,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     { entrada: { rim: "esquerdo", terco: "no terço médio do", desc: "Nódulo sólido hipovascular", d1: 22, d2: 21, d3: 21, eixos: "AP x CC x LL",
         e: "totalmente endofítica", n: 1, ap: "x", l: "cruzando uma das linhas polares" },
       espera: { soma: 9, sufixo: "x", complex: "moderada" },
-      contem: "Nódulo sólido hipovascular no terço médio do rim esquerdo, medindo 22 x 21 x 21 mm (AP x CC x LL).\nLesão totalmente endofítica, cruzando uma das linhas polares, distando 1 mm do sistema coletor ou da gordura do seio renal (R.E.N.A.L.: 9x)." },
+      contem: "Nódulo sólido hipovascular no terço médio do rim esquerdo, medindo 22 x 21 x 21 mm (AP x CC x LL). Lesão totalmente endofítica, cruzando uma das linhas polares, distando 1 mm do sistema coletor ou da gordura do seio renal (R.E.N.A.L.: 9x)." },
     { entrada: { rim: "direito", terco: "no terço inferior do", d1: 25, d2: 22, d3: 20, e: "com componente exofítico de 50% ou mais", n: 10, ap: "a",
         l: "situada inteiramente acima da linha polar superior ou abaixo da inferior" },
       espera: { soma: 4, sufixo: "a", complex: "baixa" }, contem: "Nódulo sólido no rim direito (R.E.N.A.L.: 4a, complexidade baixa)." },
@@ -32352,7 +32106,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
         l: "situada predominantemente entre as linhas polares ou cruzando a linha média axial", h: true },
       espera: { soma: 9, sufixo: "ph" }, contem: "Lesão de localização posterior, com componente exofítico menor que 50%, situada predominantemente entre as linhas polares ou cruzando a linha média axial, distando 5 mm do sistema coletor ou da gordura do seio renal (R.E.N.A.L.: 9ph)." },
     { entrada: { rim: "esquerdo", d1: 75, e: "totalmente endofítica", n: 2, ap: "a", l: "situada predominantemente entre as linhas polares ou cruzando a linha média axial", h: true },
-      espera: { soma: 12, sufixo: "ah", complex: "alta" }, contem: "Nódulo sólido no rim esquerdo, medindo 75 mm.\nLesão de localização anterior, totalmente endofítica" },
+      espera: { soma: 12, sufixo: "ah", complex: "alta" }, contem: "Nódulo sólido no rim esquerdo, medindo 75 mm. Lesão de localização anterior, totalmente endofítica" },
     { entrada: { rim: "direito", d1: 40, e: "com componente exofítico de 50% ou mais", n: 7, ap: "x", l: "cruzando uma das linhas polares" }, espera: { pr: 1, pn: 1, soma: 5 } },
     { entrada: { rim: "direito", d1: 41, e: "com componente exofítico de 50% ou mais", n: 4, ap: "x", l: "cruzando uma das linhas polares" }, espera: { pr: 2, pn: 3, soma: 8 } },
     { entrada: { rim: "direito", d1: 70, n: 4.5 }, espera: { pr: 3, pn: 2, soma: "" } }
@@ -32730,6 +32484,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
 
 /* Calculadora própria: C-RADS v2023 (colonografia por TC). Conteúdo escrito a partir da diretriz primária. */
 (globalThis.tutuCalcs ||= []).push({
+  fraseLinhas: true,
   id: "crads", titulo: "C-RADS v2023 — colonografia por TC", aba: "Calculadoras", grupo: "Abdome", modalidade: "TC",
   palavras: "crads c-rads colonografia colonoscopia virtual polipo colon reto rastreamento cancer colorretal extracolonico",
   versao: "C-RADS v2023 (Pickhardt PJ et al., Radiology 2024; original Zalis ME et al., Radiology 2005)",

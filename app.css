@@ -1726,3 +1726,16 @@ body.tutu-v2:not(.sepia-night) #laudo { background:#ffffff; border-color:transpa
 #leoradDialog .leorad-folhas { display:flex; flex-wrap:wrap; gap:6px; }
 #leoradDialog .leorad-arvore .leorad-item-card { flex-direction:row; align-items:center; gap:6px; padding:5px 10px; border-radius:10px; background:var(--paper, #fff); }
 #leoradDialog .leorad-arvore .leorad-item-btn { font-size:13px; }
+
+/* 11/12/2026: topo do painel fixo (cresce só para baixo), conduta em cinza, texto do ? da célula selecionada */
+#leoradDialog:not(.leorad-inline-dock) { margin:4dvh auto auto; }
+#leoradDialog .leorad-conduta-oculta { display:none !important; }
+#leoradDialog .leorad-conduta { margin:0; font-size:11.5px; line-height:1.4; color:var(--muted, #8a8a8a); opacity:.85; white-space:pre-line; }
+#leoradDialog .leorad-ajuda-fixa { margin:0; min-height:3.9em; max-height:3.9em; overflow-y:auto; font-size:12px; line-height:1.3; color:var(--text); padding:4px 8px; border-radius:8px; background:color-mix(in srgb, var(--p-lilac, #e9e2f5) 55%, transparent); }
+#leoradDialog .leorad-ajuda-fixa:empty { background:transparent; }
+
+/* 11/12/2026: conferência automática (sem botão), sem aba Sugestões, pílula de dúvidas compacta na 1ª fileira */
+#revisar, #rightTab2 { display:none !important; }
+#v2Marcador { flex-wrap:nowrap; max-width:330px; gap:2px; padding:1px 6px; font-size:11.5px; }
+#v2Marcador .v2-duvida-motivo { max-width:120px; font-size:11px; }
+#v2Marcador button { padding:0 4px; min-width:18px; min-height:18px; font-size:11px; }
