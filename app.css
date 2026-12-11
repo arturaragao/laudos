@@ -1401,10 +1401,31 @@ body.tutu-v2.sepia-night .v2-obrig-pill {
 #v2PadroesPop #v2PadroesFiltro { padding:7px 11px; border-radius:9px; border:1px solid var(--line); background:var(--panel); color:inherit; font:inherit; font-size:13px; }
 #v2PadroesPop .v2-padroes-lista { overflow-y:auto; display:flex; flex-direction:column; gap:5px; padding-right:2px; }
 #v2PadroesPop .v2-padroes-sec-hdr {
+  display:flex; align-items:center; justify-content:space-between; gap:8px;
   margin-top:6px; padding:2px 2px 3px; font-size:11px; font-weight:700;
   text-transform:uppercase; letter-spacing:.05em; color:var(--muted);
   border-bottom:1px solid var(--line);
 }
+#v2PadroesPop .v2-padroes-edit-btn {
+  padding:1px 7px; border-radius:999px; border:1px solid var(--line);
+  background:var(--panel); color:var(--muted); font:inherit; font-size:10.5px;
+  font-weight:600; text-transform:none; letter-spacing:0; cursor:pointer;
+}
+#v2PadroesPop .v2-padroes-edit-btn[aria-pressed="true"] {
+  background:var(--p-blue); border-color:var(--accent); color:var(--accent);
+}
+#v2PadroesPop .v2-padroes-tree-row { display:flex; align-items:center; gap:4px; margin-top:4px; }
+#v2PadroesPop .v2-padroes-tree-node:first-child > .v2-padroes-tree-row { margin-top:0; }
+#v2PadroesPop .v2-padroes-tree-row > .v2-padroes-tree-btn { flex:1 1 auto; min-width:0; margin-top:0 !important; }
+#v2PadroesPop .v2-padroes-vis-btn {
+  flex:0 0 auto; width:24px; height:24px; padding:0; border-radius:999px;
+  border:1px solid transparent; background:transparent; color:var(--muted);
+  font-size:13px; line-height:1; cursor:pointer; opacity:.55;
+}
+#v2PadroesPop .v2-padroes-tree-row:hover .v2-padroes-vis-btn,
+#v2PadroesPop .v2-padroes-vis-btn:focus-visible { opacity:1; border-color:var(--line); background:var(--panel); }
+#v2PadroesPop .v2-padroes-node-hidden > .v2-padroes-tree-row > .v2-padroes-tree-btn { opacity:.5; text-decoration:line-through; }
+#v2PadroesPop .v2-padroes-node-hidden > .v2-padroes-tree-row > .v2-padroes-vis-btn { opacity:1; color:var(--accent); border-color:var(--line); background:var(--p-blue); }
 #v2PadroesPop .v2-padroes-sec-hdr:first-child { margin-top:0; }
 #v2PadroesPop .v2-padroes-org,
 #v2PadroesPop .v2-padroes-tree-btn {
@@ -1416,8 +1437,8 @@ body.tutu-v2.sepia-night .v2-obrig-pill {
 #v2PadroesPop .v2-padroes-org { text-transform:uppercase; letter-spacing:.04em; }
 #v2PadroesPop .v2-padroes-org:first-child,
 #v2PadroesPop .v2-padroes-tree-node:first-child > .v2-padroes-tree-btn { margin-top:0; }
-#v2PadroesPop .v2-padroes-tree-node[data-level="0"] > .v2-padroes-tree-btn { text-transform:uppercase; letter-spacing:.04em; }
-#v2PadroesPop .v2-padroes-tree-node[data-level="1"] > .v2-padroes-tree-btn { background:transparent; font-weight:700; color:var(--text); }
+#v2PadroesPop .v2-padroes-tree-node[data-level="0"] > .v2-padroes-tree-row > .v2-padroes-tree-btn { text-transform:uppercase; letter-spacing:.04em; }
+#v2PadroesPop .v2-padroes-tree-node[data-level="1"] > .v2-padroes-tree-row > .v2-padroes-tree-btn { background:transparent; font-weight:700; color:var(--text); }
 #v2PadroesPop .v2-padroes-tree-node[data-level="2"] > .v2-padroes-tree-btn,
 #v2PadroesPop .v2-padroes-tree-node[data-level="3"] > .v2-padroes-tree-btn {
   background:transparent; border-color:transparent; padding:4px 7px; font-weight:600; color:var(--text);
@@ -1560,10 +1581,12 @@ body.tutu-v2.sepia-night #laudo .v2-duvida.v2-duvida-obrig.ativa {
 #tutuApp.pacs-panel.left-mini.right-mini { grid-template-columns:48px minmax(0,1fr) 52px; }
 #tutuApp.pacs-panel #v2Top { flex-wrap:nowrap; align-items:center; gap:8px; padding:0 12px; }
 #tutuApp.pacs-panel .v2-brand { display:none; }
-#tutuApp.pacs-panel #caseTabs { order:1; height:36px; align-self:center; align-items:center; overflow-x:auto; overflow-y:hidden; flex:1 1 auto; min-width:120px; }
+#tutuApp.pacs-panel #caseTabs { order:1; height:36px; align-self:center; align-items:center; overflow:hidden; flex:0 1 auto; min-width:0; }
 #tutuApp.pacs-panel #caseTabs button { height:32px; border-radius:8px; }
+#tutuApp.pacs-panel #caseTabs button:not([aria-selected="true"]) { display:none !important; }
 #tutuApp.pacs-panel #newCaseTab { order:2; align-self:center; }
 #tutuApp.pacs-panel #histTopBtn { order:3; align-self:center; }
+#tutuApp.pacs-panel #authTopBtn { display:none !important; }
 #tutuApp.pacs-panel .v2-top-actions { order:4; margin-left:auto; gap:6px; }
 #tutuApp.pacs-panel #v2Center { padding:8px 18px 28px; }
 #tutuApp.pacs-panel #laudo { max-width:100%; width:100%; min-height:calc(100vh - 190px); padding:18px 24px; }
@@ -1582,11 +1605,11 @@ body.tutu-v2:not(.sepia-night) #v2Top,
 body.tutu-v2:not(.sepia-night) #v2Left,
 body.tutu-v2:not(.sepia-night) #v2Right,
 body.tutu-v2:not(.sepia-night) #v2Footer { background:#f7f6f2 !important; border-color:transparent; }
+body.tutu-v2:not(.sepia-night) #v2Center > .fmt-bar { background:#f7f6f2; border:0; box-shadow:none; padding:6px 0; }
 body.tutu-v2:not(.sepia-night) #v2Top button,
 body.tutu-v2:not(.sepia-night) #v2Left button,
 body.tutu-v2:not(.sepia-night) #v2Right button,
 body.tutu-v2:not(.sepia-night) #v2Footer button,
-body.tutu-v2:not(.sepia-night) #v2Center > .fmt-bar,
 body.tutu-v2:not(.sepia-night) .fmt-bar button,
 body.tutu-v2:not(.sepia-night) .fmt-bar select,
 body.tutu-v2:not(.sepia-night) .pacs-bar,
@@ -1597,8 +1620,24 @@ body.tutu-v2:not(.sepia-night) .v2-pacs-badge { background:#e8effa; color:#254b8
 body.tutu-v2:not(.sepia-night) #laudo { background:#ffffff; border-color:transparent; border-radius:16px; box-shadow:0 4px 18px rgba(0,0,0,0.05); }
 
 /* Painel de calculadora ancorado abaixo da linha do cursor (sem escurecer o fundo) */
-#leoradDialog.leorad-inline-dock { position:fixed; inset:auto 14px auto 14px; width:auto; max-width:calc(100vw - 28px); margin:0; border-radius:16px; box-shadow:0 12px 36px rgba(0,0,0,0.16); border:1px solid rgba(0,0,0,0.09); background:#ffffff; z-index:950; }
+#leoradDialog.leorad-inline-dock { position:fixed; inset:auto 14px auto 14px; width:auto; max-width:calc(100vw - 28px); margin:0; border-radius:14px; box-shadow:0 12px 36px rgba(0,0,0,0.16); border:1px solid rgba(0,0,0,0.09); background:#ffffff; z-index:950; }
 #leoradDialog.leorad-inline-dock::backdrop { background:transparent !important; pointer-events:none; }
+#leoradDialog.leorad-inline-dock .leorad-aviso { display:none !important; }
+#leoradDialog.leorad-inline-dock .leorad-head { padding:8px 14px; }
+#leoradDialog.leorad-inline-dock h2 { font-size:14px; }
+#leoradDialog.leorad-inline-dock .leorad-form-col { padding:10px 14px; gap:6px; }
+#leoradDialog.leorad-inline-dock .leorad-prev-col { padding:10px 14px; gap:6px; }
+#leoradDialog.leorad-inline-dock fieldset { padding:7px 10px; margin:0 0 7px; border-radius:9px; }
+#leoradDialog.leorad-inline-dock fieldset > legend { font-size:10.5px; }
+#leoradDialog.leorad-inline-dock .leorad-field { margin:5px 0; }
+#leoradDialog.leorad-inline-dock label { font-size:11.5px; margin-bottom:3px; }
+#leoradDialog.leorad-inline-dock .leorad-chip { padding:3px 8px; font-size:11.5px; }
+#leoradDialog.leorad-inline-dock .leorad-dim-row { padding:5px 8px; margin:5px 0; }
+#leoradDialog.leorad-inline-dock #leoradPreview { padding:10px; font-size:12px; min-height:90px; }
+#leoradDialog.leorad-inline-dock .leorad-actions { padding-top:6px; }
+#leoradDialog.leorad-inline-dock .leorad-btn-pri,
+#leoradDialog.leorad-inline-dock .leorad-btn-sec { padding:6px 12px; font-size:12.5px; }
+#leoradDialog.leorad-inline-dock .leorad-kbd-hint { font-size:10.5px; }
 
 #laudo p.calc-inline-active { border-left:3px solid #6b93d6; padding-left:8px; background:rgba(107,147,214,0.06); border-radius:4px; }
 .v2-calc-menu { position:fixed; z-index:1100; width:min(360px,calc(100vw - 20px)); max-height:280px; overflow:auto; background:var(--paper); border:1px solid var(--line); border-radius:12px; padding:5px; box-shadow:0 10px 28px rgba(30,41,59,0.18); display:flex; flex-direction:column; gap:2px; }

@@ -1,4 +1,4 @@
-window.__SITE_VERSION__ = "dabef34 · 11/12 17:02";
+window.__SITE_VERSION__ = "e2764a7 · 11/12 17:27";
 /* ============ FORMATAÇÃO ============ */
 const FORMAT = {
   font: "Arial", size: "11pt",
@@ -14244,7 +14244,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     setView("ficha");
     if (anchorBlock) {
       const br = anchorBlock.getBoundingClientRect();
-      const top = Math.min(innerHeight - 280, Math.max(90, br.bottom + 8));
+      const top = Math.min(innerHeight - 280, Math.max(96, br.bottom + 18));
       dialog.style.top = top + "px";
       dialog.style.maxHeight = Math.max(240, innerHeight - top - 16) + "px";
     }
@@ -17883,7 +17883,11 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
         add("abdome", "abdome com contraste", "enterotc", "angio abd e iliacas", "angio tc abd e iliacas");
       }
       if (/\baorta|iliac/.test(texto)) add("abdome", "angio abd e iliacas", "angio tc abd e iliacas");
-      if (/\btorax|pulm|\btep\b/.test(texto)) add("torax", "angiotc torax - tep", "angiotc torax tep", "biopsia pulmonar");
+      if (/\btorax|pulm|\btep\b/.test(texto)) {
+        add("torax");
+        if (/\bangio|\btep\b/.test(texto)) add("angiotc torax - tep", "angiotc torax tep");
+        if (/\bbiopsia|puncao|guiad/.test(texto)) add("biopsia pulmonar");
+      }
       if (/\bcranio|encef|face|seios|mastoide|orbit|cabeca\b/.test(texto)) {
         add("cranio", "cabeca", "mastoide", "angio cranio", "angiotc venosa cranio", "angiotc arterial cranio");
       }
@@ -18189,17 +18193,81 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
   const fold = s => String(s == null ? "" : s).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 
   const FAV_STORAGE_KEY = "v2PadroesFavs";
+  const NOTAS_VIS_KEY = "v2PadroesNotasVis";
   const MAX_SEARCH_NODES = 120;
 
   let itensCache = [];
   let arvoreTodas = false;
+  let editandoNotas = false;
   let arvoreCacheKey = "";
   let arvoreCache = [];
   let favsState = carregarFavsLocal();
+  let notasVisState = carregarNotasVisLocal();
   let ultimoExameKey = "";
   let ultimoArvoreScope = false;
   const expandedOrgs = new Set();
   const expandedNodes = new Set();
+
+  function carregarNotasVisLocal() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(NOTAS_VIS_KEY) || "null");
+      if (parsed && typeof parsed === "object") return parsed;
+    } catch (_) {}
+    return {};
+  }
+
+  function salvarNotasVisLocal(state) {
+    notasVisState = state;
+    try { localStorage.setItem(NOTAS_VIS_KEY, JSON.stringify(state)); } catch (_) {}
+  }
+
+  function notaOcultaPorPadrao(no) {
+    if (!no || typeof current === "undefined" || !current) return false;
+    const exTexto = fold([current.name, current.id, current.proto, ...(current.groups || [])].join(" "));
+    if (!/\btorax|pulm/.test(exTexto)) return false;
+    const lbl = fold(no.label).replace(/[-–—/›>]+/g, " ").replace(/\s+/g, " ").trim();
+    if (lbl === "sistematizacao") return true;
+    if (lbl === "biopsia pulmonar" && !/\bbiopsia|puncao|guiad/.test(exTexto)) return true;
+    if ((lbl === "angiotc torax tep" || lbl === "angiotc torax - tep") && !/\bangio|\btep\b/.test(exTexto)) return true;
+    return false;
+  }
+
+  function isNotaOculta(no, exId = examKeyAtual()) {
+    const cfg = notasVisState[exId] || {};
+    const hidden = Array.isArray(cfg.hidden) ? cfg.hidden : [];
+    const shown = Array.isArray(cfg.shown) ? cfg.shown : [];
+    if (hidden.includes(no.key)) return true;
+    if (shown.includes(no.key)) return false;
+    return notaOcultaPorPadrao(no);
+  }
+
+  function toggleNotaVis(no) {
+    const exId = examKeyAtual();
+    const cur = notasVisState[exId] || { hidden: [], shown: [] };
+    const hidden = new Set(Array.isArray(cur.hidden) ? cur.hidden : []);
+    const shown = new Set(Array.isArray(cur.shown) ? cur.shown : []);
+    if (isNotaOculta(no, exId)) {
+      hidden.delete(no.key);
+      shown.add(no.key);
+    } else {
+      shown.delete(no.key);
+      hidden.add(no.key);
+    }
+    salvarNotasVisLocal({
+      ...notasVisState,
+      [exId]: { hidden: [...hidden], shown: [...shown] }
+    });
+    renderLista();
+  }
+
+  function contarNotasOcultas(nos) {
+    let n = 0;
+    for (const no of nos || []) {
+      if (no.level <= 1 && isNotaOculta(no)) n++;
+      else if (no.children?.length) n += contarNotasOcultas(no.children);
+    }
+    return n;
+  }
 
   function carregarFavsLocal() {
     try {
@@ -18631,7 +18699,23 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     // 3. Árvore das notas (Notas TC, USG, Tomografia, Exames!!)
     const arvFiltrada = q ? P.filtrarArvoreNotas(arvBruta, q) : arvBruta;
     if (arvFiltrada.length) {
-      popList.append(el("div", { class: "v2-padroes-sec-hdr" }, arvoreTodas ? "Todas as notas" : "Notas deste exame"));
+      const ocultosCount = (!arvoreTodas && !q) ? contarNotasOcultas(arvFiltrada) : 0;
+      const secHdr = el("div", { class: "v2-padroes-sec-hdr" });
+      secHdr.append(el("span", {}, arvoreTodas ? "Todas as notas" : "Notas deste exame"));
+      if (!arvoreTodas && !q) {
+        const editBtn = button(
+          editandoNotas ? "Concluir" : (ocultosCount ? `✎ ${ocultosCount}` : "✎"),
+          () => { editandoNotas = !editandoNotas; renderLista(); },
+          {
+            class: "v2-padroes-edit-btn",
+            "aria-pressed": String(editandoNotas),
+            title: editandoNotas ? "Concluir edição das notas deste exame" : "Mostrar ou ocultar notas deste exame"
+          }
+        );
+        editBtn.addEventListener("mousedown", e => e.preventDefault());
+        secHdr.append(editBtn);
+      }
+      popList.append(secHdr);
       const wrap = el("div", { class: "v2-padroes-tree-wrap" });
       let renderizados = 0;
       let truncado = false;
@@ -18639,8 +18723,14 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
 
       const renderNo = (no, container) => {
         if (renderizados >= limite) { truncado = true; return; }
+        const oculto = !arvoreTodas && !q && no.level <= 1 && isNotaOculta(no);
+        if (oculto && !editandoNotas) return;
         const aberto = q ? true : expandedNodes.has(no.key);
-        const nodeEl = el("div", { class: "v2-padroes-tree-node", "data-level": String(no.level) });
+        const nodeEl = el("div", {
+          class: "v2-padroes-tree-node" + (oculto ? " v2-padroes-node-hidden" : ""),
+          "data-level": String(no.level)
+        });
+        const row = el("div", { class: "v2-padroes-tree-row" });
         const nodeBtn = button("", () => {
           if (expandedNodes.has(no.key)) expandedNodes.delete(no.key);
           else expandedNodes.add(no.key);
@@ -18655,9 +18745,19 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
         }
         nodeBtn.append(el("small", { class: "v2-padroes-org-cnt" }, String(no.count)));
         nodeBtn.addEventListener("mousedown", e => e.preventDefault());
-        nodeEl.append(nodeBtn);
+        row.append(nodeBtn);
+        if (!arvoreTodas && !q && no.level <= 1) {
+          const visBtn = button(oculto ? "+" : "×", () => toggleNotaVis(no), {
+            class: "v2-padroes-vis-btn",
+            title: oculto ? "Mostrar esta nota neste exame" : "Ocultar esta nota neste exame",
+            "aria-label": oculto ? `Mostrar ${no.label}` : `Ocultar ${no.label}`
+          });
+          visBtn.addEventListener("mousedown", e => e.preventDefault());
+          row.append(visBtn);
+        }
+        nodeEl.append(row);
 
-        if (aberto) {
+        if (aberto && !oculto) {
           const childrenBox = el("div", { class: "v2-padroes-tree-children" });
           for (const ch of no.children) renderNo(ch, childrenBox);
           for (const it of no.items) {
@@ -19193,6 +19293,8 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     focusSheet();
   }
 
+  let ultimoAbrirSemTextoEm = 0;
+
   async function aplicarPacs(d) {
     if (!d || typeof d !== "object") return;
     await ui.ready;
@@ -19209,31 +19311,28 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
         }
       } catch (_) {}
     }
-    const folhaOcupada = sheetHasContent() && !modelIntact();
+    const ex = exame
+      ? (ui.pacs?.matchExamPacs ? ui.pacs.matchExamPacs(exame, EXAMS) : (typeof matchExamTasy === "function" ? matchExamTasy(exame) : null))
+      : null;
 
     if (texto.trim()) {
-      if (folhaOcupada) ui.newTab(current.id);
+      const recemAberto = Date.now() - ultimoAbrirSemTextoEm < 4000;
+      const podeReaproveitar = recemAberto && (!sheetHasContent() || modelIntact());
+      if (!podeReaproveitar) {
+        ui.newTab(ex ? ex.id : current.id);
+      }
       carregarTextoExato(texto);
       setStatus("Laudo do PACS carregado — pronto para editar.", "ok");
       return;
     }
 
-    if (exame) {
-      const ex = ui.pacs?.matchExamPacs ? ui.pacs.matchExamPacs(exame, EXAMS) : (typeof matchExamTasy === "function" ? matchExamTasy(exame) : null);
-      if (ex) {
-        if (!folhaOcupada && typeof current !== "undefined" && ex.id === current.id) {
-          loadModel(ex);
-          focusSheet();
-        } else {
-          ui.newTab(ex.id);
-          focusSheet();
-        }
-        setStatus(`PACS: ${exame} → ${fullName(ex)}.`, "ok");
-      } else {
-        ui.newTab(current.id);
-        focusSheet();
-        setStatus(`PACS: ${exame} (escolha a máscara manualmente).`);
-      }
+    ultimoAbrirSemTextoEm = Date.now();
+    ui.newTab(ex ? ex.id : current.id);
+    focusSheet();
+    if (exame && ex) {
+      setStatus(`PACS: ${exame} → ${fullName(ex)}.`, "ok");
+    } else if (exame) {
+      setStatus(`PACS: ${exame} (escolha a máscara manualmente).`);
     }
   }
   ui.aplicarPacs = aplicarPacs;
