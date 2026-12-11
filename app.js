@@ -1,4 +1,4 @@
-window.__SITE_VERSION__ = "054f85a · 11/12 16:23";
+window.__SITE_VERSION__ = "166ca42 · 11/12 16:41";
 /* ============ FORMATAÇÃO ============ */
 const FORMAT = {
   font: "Arial", size: "11pt",
@@ -13756,7 +13756,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
   if (typeof window === "undefined") return;
   window.leoradEstruturados = api;
   let tabsEl, resumoEl, avisoEl, formColEl, actionsEl, abasEl, abaAtual = "Todas";
-  let dialog, titleEl, backBtn, outputEl, searchWrap, search, listing, workspace, form, preview, status, insert, copy, closeBtn, current, state, result, request = 0, savedRange;
+  let dialog, titleEl, backBtn, outputEl, searchWrap, search, listing, workspace, form, preview, status, insert, copy, closeBtn, current, state, result, request = 0, savedRange, closeOnInsert = false;
   const node = (tag, text = "") => { const el = document.createElement(tag); el.textContent = text; return el; };
   const button = (text, fn, cls = "") => { const b = node("button", text); b.type = "button"; if (cls) b.className = cls; b.onclick = fn; return b; };
   const fold = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
@@ -13792,7 +13792,23 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
       const box = node("div"); box.innerHTML = resultHtml(text);
       [...box.childNodes].forEach(p => sheet.insertBefore(p, before));
     };
-    if (phrases.length) add(phrases.join("\n"), ps[hi]);
+    if (phrases.length) {
+      let alvoAchados = ps[hi];
+      if (savedRange && sheet.contains(savedRange.startContainer)) {
+        let b = savedRange.startContainer.nodeType === 1 ? savedRange.startContainer : savedRange.startContainer.parentElement;
+        while (b && b.parentElement !== sheet) b = b.parentElement;
+        const idxB = b ? ps.indexOf(b) : -1;
+        if (idxB > achados && idxB < hi) {
+          alvoAchados = b.textContent.trim() ? b.nextSibling : b;
+          if (!b.textContent.trim()) {
+            const prox = b.nextSibling;
+            b.remove();
+            alvoAchados = prox || ps[hi];
+          }
+        }
+      }
+      add(phrases.join("\n"), alvoAchados || ps[hi]);
+    }
     if (conclusions.length) {
       const last = filled[filled.length - 1];
       const after = last ? blocks.slice(blocks.indexOf(last) + 1) : blocks;
@@ -14154,6 +14170,10 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
         window.tutuV2?.duvidas?.atualizarObrigatorios?.();
         const sel = getSelection(); if (sel.rangeCount) savedRange = sel.getRangeAt(0).cloneRange();
         status.textContent = inSections ? "Inserido nos Achados e na Conclusão do laudo." : "Inserido no laudo, onde está o cursor.";
+        if (closeOnInsert) {
+          closeOnInsert = false;
+          closeDialog();
+        }
       } catch (_) { status.textContent = "Não foi possível inserir no laudo."; }
     }, "leorad-btn-pri");
     copy = button("Copiar", async () => {
@@ -14199,7 +14219,42 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     document.body.append(dialog);
     setView("lista");
   }
+  api.openById = async (id, anchorBlock) => {
+    if (anchorBlock && sheet.contains(anchorBlock)) {
+      const r = document.createRange();
+      r.setStart(anchorBlock, 0); r.collapse(true);
+      savedRange = r;
+    } else {
+      const sel = getSelection();
+      savedRange = sel.rangeCount && sheet.contains(sel.getRangeAt(0).commonAncestorContainer) ? sel.getRangeAt(0).cloneRange() : null;
+    }
+    if (!dialog) init();
+    const ficha = (globalThis.tutuCalcs || []).find(f => f && f.id === id);
+    if (!ficha) return false;
+    closeOnInsert = true;
+    setView("ficha");
+    if (!dialog.open) dialog.show();
+    request++;
+    current = ficha; result = null; form.replaceChildren(); preview.textContent = "";
+    const allFields = fields(ficha);
+    state = active(allFields, defaults(allFields));
+    titleEl.textContent = ficha.titulo || "Ferramenta";
+    if (avisoEl) {
+      avisoEl.textContent = ficha.aviso || "";
+      avisoEl.hidden = !ficha.aviso;
+    }
+    renderResumo(ficha);
+    for (const section of ficha.secoes || []) {
+      const box = node("fieldset"); box.className = "leorad-sec";
+      box.append(node("legend", section.titulo || "")); form.append(box);
+      renderFields(section.campos || [], state, box, () => active(allFields, state));
+    }
+    refresh();
+    setTimeout(() => getFormFocusTargets()[0]?.focus(), 20);
+    return true;
+  };
   api.open = async () => {
+    closeOnInsert = false;
     const sel = getSelection();
     savedRange = sel.rangeCount && sheet.contains(sel.getRangeAt(0).commonAncestorContainer) ? sel.getRangeAt(0).cloneRange() : null;
     if (!dialog) init();
@@ -23446,6 +23501,10 @@ Responda APENAS com um JSON válido (sem markdown):
   function escolherCalculadora(bloco, item, textoInicial = "") {
     fecharMenu();
     limparTextoGatilho(bloco, textoInicial);
+    if (root.leoradEstruturados?.openById && (root.tutuCalcs || []).some(f => f && f.id === item.id)) {
+      root.leoradEstruturados.openById(item.id, bloco);
+      return;
+    }
     bloco.dataset.calcInline = item.id;
     bloco.classList.add("calc-inline-active");
     estadoAtivo = { bloco, item, selecoes: {} };
