@@ -1,4 +1,4 @@
-window.__SITE_VERSION__ = "1da74d6 · 04/12 17:18";
+window.__SITE_VERSION__ = "3be411e · 11/12 15:26";
 /* ============ FORMATAÇÃO ============ */
 const FORMAT = {
   font: "Arial", size: "11pt",
@@ -4968,7 +4968,7 @@ window.tutuSite.appReady = true;
     if (CALCS[key]) calcs.append(button(CALCS[key], () => ui.calculator(key)));
   });
   move("calcBtn", calcs);
-  calcs.append(button("Ferramentas LeoRad", () => window.leoradEstruturados?.open(), { id: "leoradOpen" }));
+  calcs.append(button("Calculadoras e ferramentas", () => window.leoradEstruturados?.open(), { id: "leoradOpen" }));
   ui.calculator = key => { openModal("calcModal"); showCalc(key); };
   const footer = el("footer", { id: "v2Footer" });
   const sideActions = matchMedia("(min-width:768px)");
@@ -13520,6 +13520,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
 
 /* Motor das fichas privadas LeoRad; nenhuma ficha é distribuída com o site. */
 (() => {
+  // Também roda as calculadoras próprias (site/js/140-calc-*.js), públicas e sem chave: ver docs/CALCULADORAS.md.
   "use strict";
   const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
   const number = v => {
@@ -13543,7 +13544,17 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
       else {
         const literal = /^(?:\d+(?:\.\d*)?|\.\d+)/.exec(source.slice(pos));
         const id = /^[A-Za-z_][A-Za-z_0-9]*/.exec(source.slice(pos));
+        const fn = id && /^\s*\(/.test(source.slice(pos + id[0].length)) && own(FUNCS, id[0]) && FUNCS[id[0]];
         if (literal) { pos += literal[0].length; result = Number(literal[0]); }
+        else if (fn) {
+          // Funções das calculadoras (min, max, pow, ln, exp, abs, round): só argumentos numéricos.
+          pos += id[0].length; space(); pos++;
+          const args = [sum()]; space();
+          while (source[pos] === ",") { pos++; args.push(sum()); space(); }
+          if (source[pos++] !== ")") throw Error("Parênteses inválidos.");
+          result = args.includes(null) ? null : fn(...args);
+          if (result !== null && !Number.isFinite(result)) throw Error("Fórmula inválida ou divisão por zero.");
+        }
         else if (id && own(values, id[0])) {
           pos += id[0].length;
           const value = values[id[0]];
@@ -13578,13 +13589,27 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     if (pos !== source.length || !(optional && n === null) && !Number.isFinite(n)) throw Error("Fórmula inválida ou divisão por zero.");
     return n;
   }
+  const FUNCS = { min: Math.min, max: Math.max, pow: Math.pow, ln: Math.log, exp: Math.exp, abs: Math.abs,
+    round: (n, d = 0) => Math.round(n * 10 ** d) / 10 ** d };
+  const NUM_OPS = { minimo: (n, r) => n >= r, maximo: (n, r) => n <= r, maior: (n, r) => n > r, menor: (n, r) => n < r };
+  // Regra: {campo, igual|diferente|em|preenchido|minimo|maximo|maior|menor} ou {todos:[…]}, {algum:[…]}, {nao:{…}}.
   function matches(rule, values) {
     if (!rule) return true;
+    if (Array.isArray(rule.todos)) return rule.todos.every(r => matches(r, values));
+    if (Array.isArray(rule.algum)) return rule.algum.some(r => matches(r, values));
+    if (rule.nao) return !matches(rule.nao, values);
     const value = values[rule.campo], list = Array.isArray(value) ? value : [value];
     if (value === undefined) return false;
+    if (own(rule, "preenchido")) return rule.preenchido ? !empty(value) : empty(value);
     if (own(rule, "igual")) return list.includes(rule.igual);
     if (own(rule, "diferente")) return !list.includes(rule.diferente);
     if (Array.isArray(rule.em)) return list.some(v => rule.em.includes(v));
+    const ops = Object.keys(NUM_OPS).filter(k => own(rule, k));
+    if (ops.length) {
+      if (empty(value) || typeof value === "boolean") return false;
+      const n = Number(String(value).replace(",", "."));
+      return Number.isFinite(n) && ops.every(k => NUM_OPS[k](n, rule[k]));
+    }
     return false;
   }
   const fields = ficha => (ficha.secoes || []).flatMap(s => s.campos || []);
@@ -13638,6 +13663,13 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
       delete values[c.id];
       try {
         let n;
+        if (c.tipo === "regras") {
+          // Árvore de decisão: a primeira regra que casa define o resultado (texto ou número).
+          const hit = (c.regras || []).find(r => matches(r.quando, values));
+          const out = hit ? hit.resultado : c.padrao;
+          if (out !== undefined && out !== null) { values[c.id] = out; scores[c.id] = out; }
+          continue;
+        }
         if (c.tipo === "formula") {
           const inputs = { ...values };
           // Ausência conhecida permanece indeterminada; nunca vira uma medida zero.
@@ -13723,6 +13755,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (typeof window === "undefined") return;
   window.leoradEstruturados = api;
+  let tabsEl, resumoEl, avisoEl, formColEl, actionsEl, abasEl, abaAtual = "Todas";
   let dialog, titleEl, backBtn, outputEl, searchWrap, search, listing, workspace, form, preview, status, insert, copy, closeBtn, current, state, result, request = 0, savedRange;
   const node = (tag, text = "") => { const el = document.createElement(tag); el.textContent = text; return el; };
   const button = (text, fn, cls = "") => { const b = node("button", text); b.type = "button"; if (cls) b.className = cls; b.onclick = fn; return b; };
@@ -13779,7 +13812,33 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     if (listing) listing.hidden = emFicha;
     if (workspace) workspace.hidden = !emFicha;
     if (!emFicha && outputEl) outputEl.hidden = true;
-    if (!emFicha && titleEl) titleEl.textContent = "Ferramentas LeoRad";
+    if (!emFicha && titleEl) titleEl.textContent = "Ferramentas";
+  }
+  const ABAS = ["Calculadoras", "Incidentalomas", "Plantão", "LeoRad"];
+  function showTab(tab) {
+    tabsEl.querySelectorAll("button").forEach(b => b.setAttribute("aria-selected", String(b.dataset.tab === tab)));
+    preview.hidden = tab !== "previa"; resumoEl.hidden = tab !== "resumo";
+  }
+  // Conhecimento embutido: texto puro (textContent), listas, tabelas e referências; nada de HTML vindo da ficha.
+  function renderResumo(f) {
+    resumoEl.replaceChildren();
+    for (const sec of f.resumo || []) {
+      if (sec.titulo) resumoEl.append(node("h3", sec.titulo));
+      if (sec.texto) resumoEl.append(node("p", sec.texto));
+      if (sec.itens?.length) { const ul = node("ul"); sec.itens.forEach(i => ul.append(node("li", i))); resumoEl.append(ul); }
+      if (sec.tabela) {
+        const wrap = node("div"); wrap.className = "leorad-resumo-tab";
+        const t = node("table"), head = node("tr");
+        (sec.tabela.cabecalho || []).forEach(h => head.append(node("th", h))); t.append(head);
+        for (const linha of sec.tabela.linhas || []) { const tr = node("tr"); linha.forEach(c => tr.append(node("td", c))); t.append(tr); }
+        wrap.append(t); resumoEl.append(wrap);
+      }
+    }
+    if (f.referencias?.length) {
+      resumoEl.append(node("h3", "Referências"));
+      const ol = node("ol"); ol.className = "leorad-refs"; f.referencias.forEach(r => ol.append(node("li", r))); resumoEl.append(ol);
+    }
+    if (f.versao) { const v = node("p", "Base: " + f.versao); v.className = "leorad-versao"; resumoEl.append(v); }
   }
   function refresh() {
     result = evaluate(current, state);
@@ -14035,7 +14094,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
       search?.focus();
     }, "leorad-btn-sec leorad-back");
     backBtn.hidden = true;
-    titleEl = node("h2", "Ferramentas LeoRad"); titleEl.id = "leoradTitle";
+    titleEl = node("h2", "Ferramentas"); titleEl.id = "leoradTitle";
     headLeft.append(backBtn, titleEl);
     const headRight = node("div"); headRight.className = "leorad-head-right";
     outputEl = node("output"); outputEl.hidden = true;
@@ -14046,9 +14105,10 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
 
     searchWrap = node("div"); searchWrap.className = "leorad-search-wrap";
     search = node("input"); search.type = "search"; search.id = "leoradSearch";
-    search.placeholder = "Buscar ferramenta (ex.: TI-RADS, Carótidas, BI-RADS)…";
+    search.placeholder = "Buscar (ex.: Fleischner, Bosniak, adrenal, baço, TI-RADS)…";
     search.setAttribute("aria-label", "Buscar ferramenta");
-    searchWrap.append(search);
+    abasEl = node("div"); abasEl.className = "leorad-abas"; abasEl.setAttribute("role", "tablist");
+    searchWrap.append(search, abasEl);
     listing = node("div"); listing.className = "leorad-list";
 
     workspace = node("div"); workspace.className = "leorad-grid"; workspace.hidden = true;
@@ -14057,10 +14117,18 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     form.addEventListener("keydown", handleFormKeydown);
     const kbdHint = node("p", "Atalhos: ↑ ↓ ou Enter avança campo · ← → muda opção/eixo · Espaço marca · Ctrl+Enter insere");
     kbdHint.className = "leorad-kbd-hint";
-    formCol.append(form, kbdHint);
+    avisoEl = node("p"); avisoEl.className = "leorad-aviso"; avisoEl.hidden = true;
+    formColEl = formCol;
+    formCol.append(avisoEl, form, kbdHint);
 
     const prevCol = node("div"); prevCol.className = "leorad-prev-col";
     const prevLabel = node("div", "Prévia do laudo"); prevLabel.className = "leorad-prev-label";
+    tabsEl = node("div"); tabsEl.className = "leorad-tabs"; tabsEl.setAttribute("role", "tablist");
+    for (const [tab, label] of [["previa", "Prévia do laudo"], ["resumo", "Resumo"]]) {
+      const b = button(label, () => showTab(tab)); b.dataset.tab = tab; b.setAttribute("role", "tab"); tabsEl.append(b);
+    }
+    tabsEl.hidden = true;
+    resumoEl = node("div"); resumoEl.className = "leorad-resumo"; resumoEl.hidden = true;
     preview = node("div"); preview.id = "leoradPreview"; preview.setAttribute("aria-live", "polite");
     status = node("p"); status.className = "leorad-status"; status.setAttribute("role", "status");
     insert = button("Inserir no laudo", () => {
@@ -14096,7 +14164,8 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     }, "leorad-btn-sec");
     insert.disabled = copy.disabled = true;
     const actions = node("div"); actions.className = "leorad-actions"; actions.append(insert, copy);
-    prevCol.append(prevLabel, preview, status, actions);
+    actionsEl = actions;
+    prevCol.append(prevLabel, tabsEl, preview, resumoEl, status, actions);
     workspace.append(formCol, prevCol);
 
     search.addEventListener("keydown", e => {
@@ -14144,21 +14213,31 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     status.textContent = "";
     const loadingMsg = node("p", "Carregando ferramentas…"); loadingMsg.setAttribute("role", "status");
     listing.append(loadingMsg);
-    if (!G?.token) { loadingMsg.textContent = "Configure a sincronização para acessar as ferramentas LeoRad."; return; }
-    try {
+    const index = (globalThis.tutuCalcs || []).map(f => ({ id: f.id, titulo: f.titulo, modalidade: f.modalidade,
+      grupo: f.grupo, aba: ABAS.includes(f.aba) ? f.aba : "Calculadoras", palavras: f.palavras || "", _ficha: f }));
+    let aviso = "";
+    if (!G?.token) aviso = "Configure a sincronização para acessar as ferramentas LeoRad.";
+    else try {
       const response = await G.getJson("leorad/estruturados/indice.json");
       if (seq !== request) return;
-      const index = response?.json ?? response;
-      if (!Array.isArray(index)) throw Error("Índice de ferramentas ausente ou inválido.");
+      const leorad = response?.json ?? response;
+      if (!Array.isArray(leorad)) throw Error("Índice de ferramentas ausente ou inválido.");
+      index.push(...leorad.map(i => ({ ...i, aba: "LeoRad" })));
+    } catch (e) { aviso = e.message; }
+    if (seq !== request) return;
+    try {
       async function openFicha(item) {
         const load = ++request;
         form.replaceChildren(); preview.textContent = ""; insert.disabled = copy.disabled = true;
         status.textContent = "Carregando ficha…";
         try {
-          if (!/^[a-zA-Z0-9_-]+$/.test(item.id)) throw Error("Identificador de ficha inválido.");
-          const r = await G.getJson(`leorad/estruturados/${item.id}.json`);
-          if (load !== request) return;
-          const ficha = r?.json ?? r;
+          let ficha = item._ficha;
+          if (!ficha) {
+            if (!/^[a-zA-Z0-9_-]+$/.test(item.id)) throw Error("Identificador de ficha inválido.");
+            const r = await G.getJson(`leorad/estruturados/${item.id}.json`);
+            if (load !== request) return;
+            ficha = r?.json ?? r;
+          }
           if (!ficha || !Array.isArray(ficha.secoes)) throw Error("Ficha ausente ou inválida.");
           current = ficha;
           const allFields = fields(current);
@@ -14168,6 +14247,14 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
           }
           titleEl.textContent = current.titulo;
           setView("ficha");
+          const temCampos = allFields.length > 0, temResumo = !!(current.resumo?.length || current.referencias?.length);
+          avisoEl.textContent = current.aviso || ""; avisoEl.hidden = !current.aviso;
+          renderResumo(current);
+          workspace.classList.toggle("leorad-so-resumo", !temCampos);
+          formColEl.hidden = actionsEl.hidden = !temCampos;
+          tabsEl.hidden = !temResumo || !temCampos;
+          tabsEl.previousElementSibling.hidden = !tabsEl.hidden || !temCampos;
+          showTab(temCampos ? "previa" : "resumo");
           for (const section of current.secoes) {
             const box = node("fieldset"); box.dataset.section = section.id || "";
             box.append(node("legend", section.titulo || "")); form.append(box);
@@ -14182,9 +14269,20 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
           }
         }
       }
+      function abas() {
+        const presentes = ABAS.filter(a => index.some(i => i.aba === a));
+        abasEl.replaceChildren();
+        for (const a of ["Todas", ...presentes]) {
+          const n = a === "Todas" ? index.length : index.filter(i => i.aba === a).length;
+          const b = button(`${a} ${n}`, () => { abaAtual = a; abas(); list(); }, "leorad-aba");
+          b.setAttribute("role", "tab"); b.setAttribute("aria-selected", String(abaAtual === a)); abasEl.append(b);
+        }
+      }
       function list() {
         listing.replaceChildren();
-        for (const item of index.filter(i => fold([i.titulo, i.modalidade, i.grupo].join(" ")).includes(fold(search.value)))) {
+        const termos = fold(search.value).split(/\s+/).filter(Boolean);
+        for (const item of index.filter(i => (abaAtual === "Todas" || i.aba === abaAtual) &&
+          termos.every(t => fold([i.titulo, i.modalidade, i.grupo, i.aba, i.palavras].join(" ")).includes(t)))) {
           const card = node("div"); card.className = "leorad-item-card";
           const btn = button(item.titulo, () => openFicha(item), "leorad-item-btn");
           card.onclick = e => { if (e.target !== btn) btn.click(); };
@@ -14198,12 +14296,15 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
             const grp = node("span", item.grupo); grp.className = "leorad-item-grupo";
             metaRow.append(grp);
           }
+          if (item.aba === "LeoRad") { const lr = node("span", "LeoRad"); lr.className = "leorad-badge leorad-badge-ext"; metaRow.append(lr); }
           if (metaRow.childElementCount) card.append(metaRow);
           listing.append(card);
         }
         if (!listing.childElementCount) listing.append(node("p", "Nenhuma ferramenta encontrada."));
+        if (aviso) { const msg = node("p", aviso); msg.setAttribute("role", "status"); msg.className = "leorad-lista-aviso"; listing.append(msg); }
       }
-      search.oninput = list; search.value = ""; list(); search.focus();
+      if (!ABAS.includes(abaAtual) || !index.some(i => i.aba === abaAtual)) abaAtual = "Todas";
+      search.oninput = list; search.value = ""; abas(); list(); search.focus();
     } catch (e) { if (seq === request) listing.replaceChildren(node("p", e.message)); }
   };
 })();
@@ -18951,3 +19052,4359 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
 
   ui.pacs = { matchExamPacs, simularEvento: processarEvento, ligado, setLigado };
 })(globalThis);
+
+/* Integração do editor flutuante com o Vue PACS (ponte 127.0.0.1:47831) e perfis de fonte. */
+(() => {
+  "use strict";
+  const ui = window.tutuV2;
+  const PONTE = "http://127.0.0.1:47831";
+  const ehPacs = new URLSearchParams(location.search).get("pacs") === "1";
+
+  let badge = $("pacsPerfilBadge");
+  if (!badge) {
+    badge = ui.el("span", { id: "pacsPerfilBadge", class: "v2-pacs-badge", hidden: true });
+    $("saveState")?.after(badge);
+  }
+
+  function aplicarPerfilPacs(perfil, salvar = false) {
+    const p = String(perfil || "").toLowerCase();
+    if (p === "hsi" || p === "hospital") {
+      setDocFormat("Arial", "11", salvar);
+      badge.textContent = "Hospital · Arial 11";
+      badge.hidden = false;
+    } else if (p === "ecomax") {
+      setDocFormat("Times New Roman", "12", salvar);
+      badge.textContent = "Ecomax · Times 12";
+      badge.hidden = false;
+    }
+  }
+  ui.aplicarPerfilPacs = aplicarPerfilPacs;
+
+  const fontGrid = $("setFont")?.closest(".form-grid");
+  if (fontGrid && !$("perfilQuickBar")) {
+    const bar = ui.el("div", { id: "perfilQuickBar", class: "v2-perfil-bar" });
+    bar.append(
+      ui.button("Ecomax (Times 12)", () => { aplicarPerfilPacs("ecomax", true); setStatus("Fonte padrão: Ecomax (Times New Roman 12).", "ok"); }),
+      ui.button("Hospital (Arial 11)", () => { aplicarPerfilPacs("hsi", true); setStatus("Fonte padrão: Hospital (Arial 11).", "ok"); })
+    );
+    fontGrid.after(bar);
+  }
+
+  function carregarTextoExato(texto) {
+    const linhas = String(texto || "").replace(/\r\n?/g, "\n").split("\n");
+    sheet.innerHTML = linhas.map(l => (l.trim() ? P(esc(l)) : P("<br>"))).join("");
+    normalizeSheet();
+    updateCount();
+    updVolHint();
+    renderAlerts();
+    resetReview();
+    scheduleCaseSave();
+    pushVersion("Laudo do PACS");
+    focusSheet();
+  }
+
+  async function aplicarPacs(d) {
+    if (!d || typeof d !== "object") return;
+    await ui.ready;
+    if (d.perfil) aplicarPerfilPacs(d.perfil, false);
+
+    const texto = String(d.textoExistente || "");
+    const exame = String(d.exame || "").trim();
+    const folhaOcupada = sheetHasContent() && !modelIntact();
+
+    if (texto.trim()) {
+      if (folhaOcupada) ui.newTab(current.id);
+      carregarTextoExato(texto);
+      setStatus("Laudo do PACS carregado — pronto para editar.", "ok");
+      return;
+    }
+
+    if (exame) {
+      const ex = ui.pacs?.matchExamPacs ? ui.pacs.matchExamPacs(exame, EXAMS) : (typeof matchExamTasy === "function" ? matchExamTasy(exame) : null);
+      if (ex) {
+        if (folhaOcupada) ui.newTab(ex.id);
+        else if (ex.id !== current.id) selectExam(ex.id, false);
+        else { loadModel(ex); focusSheet(); }
+        setStatus(`PACS: ${exame} → máscara ${fullName(ex)}.`, "ok");
+      } else {
+        if (folhaOcupada) ui.newTab(current.id);
+        focusSheet();
+        setStatus(`PACS: ${exame} (escolha a máscara manualmente).`);
+      }
+    }
+  }
+  ui.aplicarPacs = aplicarPacs;
+
+  async function checarPendente() {
+    try {
+      const r = await fetch(PONTE + "/pacs/pendente", { cache: "no-store" });
+      if (r.status === 200) {
+        const d = await r.json();
+        await aplicarPacs(d);
+      }
+    } catch (_) {}
+  }
+
+  if (ehPacs) {
+    ui.ready.then(() => {
+      ui.app.classList.add("compact");
+      if (!ui.app.classList.contains("left-mini")) ui.toggleLeft();
+      if (!ui.app.classList.contains("right-mini")) ui.toggleRight();
+      aplicarPerfilPacs("ecomax", false);
+      checarPendente();
+    });
+  }
+
+  document.addEventListener("laudos-aviso", e => {
+    let d;
+    try { d = JSON.parse(e.detail); } catch (_) { return; }
+    if (d?.tipo !== "copiado") return;
+    fetch(PONTE + "/pacs/copiado", { method: "POST", headers: { "X-Tutu": "1" } }).catch(() => {});
+  });
+
+  let es = null, retryMs = 3000;
+  function conectarSSE() {
+    if (typeof EventSource !== "function") return;
+    try {
+      es = new EventSource(PONTE + "/events");
+      es.onopen = () => { retryMs = 3000; };
+      es.onmessage = ev => {
+        if (ev.data === "pacs:abrir") checarPendente();
+      };
+      es.onerror = () => {
+        try { es.close(); } catch (_) {}
+        es = null;
+        if (ehPacs) {
+          setTimeout(conectarSSE, retryMs);
+          retryMs = Math.min(30000, retryMs * 2);
+        }
+      };
+    } catch (_) {}
+  }
+  ui.ready.then(() => {
+    conectarSSE();
+    window.addEventListener("focus", checarPendente);
+  });
+})();
+
+/* Calculadora própria: lesão esplênica AAST 2018 (TC). Conteúdo escrito a partir da diretriz primária. */
+(globalThis.tutuCalcs ||= []).push({
+  id: "aast-baco", titulo: "Trauma esplênico — AAST 2018", aba: "Calculadoras", grupo: "Trauma", modalidade: "TC",
+  palavras: "baco esplenico trauma laceracao hematoma grau aast plantao",
+  versao: "Kozar RA et al., J Trauma Acute Care Surg 2018",
+  aviso: "Escala de imagem para trauma esplênico em TC com contraste (fases arterial e portal). O grau final também considera achados cirúrgicos e patológicos.",
+  secoes: [
+    { id: "b", titulo: "Lesões (marque todas)", campos: [
+      { id: "hsc", rotulo: "Hematoma subcapsular", tipo: "select", opcoes: [
+        { valor: "", rotulo: "Ausente" }, { valor: "hematoma subcapsular acometendo menos de 10% da superfície", rotulo: "< 10% da superfície" },
+        { valor: "hematoma subcapsular acometendo 10 a 50% da superfície", rotulo: "10–50%" },
+        { valor: "hematoma subcapsular acometendo mais de 50% da superfície", rotulo: "> 50%" }] },
+      { id: "hip", rotulo: "Hematoma intraparenquimatoso", tipo: "select", opcoes: [
+        { valor: "", rotulo: "Ausente" }, { valor: "hematoma intraparenquimatoso menor que 5 cm", rotulo: "< 5 cm" },
+        { valor: "hematoma intraparenquimatoso de 5 cm ou mais", rotulo: "≥ 5 cm" }] },
+      { id: "roto", rotulo: "Hematoma roto", tipo: "check" },
+      { id: "lac", rotulo: "Laceração (profundidade)", tipo: "select", opcoes: [
+        { valor: "", rotulo: "Ausente" }, { valor: "laceração com menos de 1 cm de profundidade", rotulo: "< 1 cm" },
+        { valor: "laceração com 1 a 3 cm de profundidade", rotulo: "1–3 cm" }, { valor: "laceração com mais de 3 cm de profundidade", rotulo: "> 3 cm" }] },
+      { id: "vasc", rotulo: "Lesão vascular / sangramento ativo", tipo: "select", opcoes: [
+        { valor: "", rotulo: "Ausente" },
+        { valor: "lesão vascular (pseudoaneurisma ou fístula arteriovenosa) ou sangramento ativo contido na cápsula", rotulo: "Contido na cápsula" },
+        { valor: "sangramento ativo estendendo-se além do baço para o peritônio", rotulo: "Para o peritônio" }] },
+      { id: "desv", rotulo: "Laceração de vasos segmentares/hilares com > 25% de desvascularização", tipo: "check" },
+      { id: "fragm", rotulo: "Baço fragmentado", tipo: "check" },
+      { id: "multi", rotulo: "Lesões múltiplas (sobe um grau, até o III)", tipo: "check" },
+      { id: "hemo", rotulo: "Hemoperitônio", tipo: "select", opcoes: [{ valor: "", rotulo: "Ausente" }, { valor: "pequeno", rotulo: "Pequeno" }, { valor: "moderado", rotulo: "Moderado" }, { valor: "volumoso", rotulo: "Volumoso" }] }
+    ] }
+  ],
+  calculos: [
+    { id: "base", tipo: "regras", regras: [
+      { quando: { algum: [{ campo: "fragm", igual: true }, { campo: "vasc", igual: "sangramento ativo estendendo-se além do baço para o peritônio" }] }, resultado: "V" },
+      { quando: { algum: [{ campo: "vasc", preenchido: true }, { campo: "desv", igual: true }] }, resultado: "IV" },
+      { quando: { algum: [{ campo: "hsc", igual: "hematoma subcapsular acometendo mais de 50% da superfície" }, { campo: "hip", igual: "hematoma intraparenquimatoso de 5 cm ou mais" },
+        { campo: "roto", igual: true }, { campo: "lac", igual: "laceração com mais de 3 cm de profundidade" }] }, resultado: "III" },
+      { quando: { algum: [{ campo: "hsc", igual: "hematoma subcapsular acometendo 10 a 50% da superfície" }, { campo: "hip", preenchido: true }, { campo: "lac", igual: "laceração com 1 a 3 cm de profundidade" }] }, resultado: "II" },
+      { quando: { algum: [{ campo: "hsc", preenchido: true }, { campo: "lac", preenchido: true }] }, resultado: "I" }
+    ] },
+    { id: "grauf", rotulo: "AAST", tipo: "regras", regras: [
+      { quando: { todos: [{ campo: "multi", igual: true }, { campo: "base", igual: "I" }] }, resultado: "II" },
+      { quando: { todos: [{ campo: "multi", igual: true }, { campo: "base", igual: "II" }] }, resultado: "III" },
+      { quando: { campo: "base", igual: "I" }, resultado: "I" }, { quando: { campo: "base", igual: "II" }, resultado: "II" },
+      { quando: { campo: "base", igual: "III" }, resultado: "III" }, { quando: { campo: "base", igual: "IV" }, resultado: "IV" },
+      { quando: { campo: "base", igual: "V" }, resultado: "V" }
+    ] }
+  ],
+  frases: [
+    { modelo: "Baço fragmentado.", quando: { campo: "fragm", igual: true } },
+    { modelo: "Lesão esplênica caracterizada por {{lac}}." },
+    { modelo: "Observa-se {{hsc}}." },
+    { modelo: "Observa-se {{hip}}, roto.", quando: { campo: "roto", igual: true } },
+    { modelo: "Observa-se {{hip}}.", quando: { campo: "roto", igual: false } },
+    { modelo: "Há {{vasc}}." },
+    { modelo: "Laceração envolvendo vasos segmentares ou hilares, com desvascularização de mais de 25% do baço.", quando: { campo: "desv", igual: true } },
+    { modelo: "Hemoperitônio {{hemo}}." }
+  ],
+  conclusao: [
+    { modelo: "Trauma esplênico (AAST grau {{grauf}})." }
+  ],
+  resumo: [
+    { titulo: "Graus (imagem)", tabela: { cabecalho: ["Grau", "Achados"], linhas: [
+      ["I", "Hematoma subcapsular < 10% da superfície; laceração < 1 cm de profundidade; ruptura capsular"],
+      ["II", "Hematoma subcapsular 10–50%; intraparenquimatoso < 5 cm; laceração 1–3 cm"],
+      ["III", "Hematoma subcapsular > 50%; hematoma roto; intraparenquimatoso ≥ 5 cm; laceração > 3 cm"],
+      ["IV", "Lesão vascular ou sangramento ativo contido na cápsula; laceração de vasos segmentares/hilares com > 25% de desvascularização"],
+      ["V", "Baço fragmentado; lesão vascular com sangramento ativo para o peritônio"] ] } },
+    { titulo: "Regras", itens: [
+      "Lesão vascular = pseudoaneurisma ou fístula arteriovenosa: realce focal na fase arterial que esmaece na portal.",
+      "Sangramento ativo = contraste extravasado que cresce ou muda de forma na fase portal.",
+      "Lesões múltiplas sobem um grau, até o grau III.",
+      "Graus IV e V costumam pedir angiografia/embolização ou cirurgia, conforme a estabilidade hemodinâmica." ] }
+  ],
+  referencias: [
+    "Kozar RA, Crandall M, Shanmuganathan K, et al. Organ injury scaling 2018 update: Spleen, liver, and kidney. J Trauma Acute Care Surg. 2018;85(6):1119-1122."
+  ],
+  casos: [
+    { entrada: { lac: "laceração com menos de 1 cm de profundidade" }, espera: { grauf: "I" } },
+    { entrada: { lac: "laceração com menos de 1 cm de profundidade", hsc: "hematoma subcapsular acometendo menos de 10% da superfície", multi: true }, espera: { grauf: "II" } },
+    { entrada: { lac: "laceração com mais de 3 cm de profundidade" }, espera: { grauf: "III" } },
+    { entrada: { lac: "laceração com 1 a 3 cm de profundidade", vasc: "lesão vascular (pseudoaneurisma ou fístula arteriovenosa) ou sangramento ativo contido na cápsula" }, espera: { grauf: "IV" } },
+    { entrada: { vasc: "sangramento ativo estendendo-se além do baço para o peritônio", hemo: "volumoso" }, espera: { grauf: "V" }, contem: "Hemoperitônio volumoso." }
+  ]
+});
+
+/* Calculadora própria: lesão hepática AAST 2018 (TC). Conteúdo escrito a partir da diretriz primária. */
+(globalThis.tutuCalcs ||= []).push({
+  id: "aast-figado", titulo: "Trauma hepático — AAST 2018", aba: "Calculadoras", grupo: "Trauma", modalidade: "TC",
+  palavras: "figado hepatico trauma laceracao hematoma grau aast plantao veia cava hepatica",
+  versao: "Kozar RA et al., J Trauma Acute Care Surg 2018",
+  aviso: "Escala de imagem para trauma hepático em TC com contraste (fases arterial e portal). O grau final também considera achados cirúrgicos e patológicos; a conduta depende sobretudo da estabilidade hemodinâmica.",
+  secoes: [
+    { id: "f", titulo: "Lesões (marque todas)", campos: [
+      { id: "hsc", rotulo: "Hematoma subcapsular", tipo: "select", opcoes: [
+        { valor: "", rotulo: "Ausente" }, { valor: "hematoma subcapsular acometendo menos de 10% da superfície", rotulo: "< 10% da superfície" },
+        { valor: "hematoma subcapsular acometendo 10 a 50% da superfície", rotulo: "10–50%" },
+        { valor: "hematoma subcapsular acometendo mais de 50% da superfície", rotulo: "> 50%" }] },
+      { id: "hip", rotulo: "Hematoma intraparenquimatoso", tipo: "select", opcoes: [
+        { valor: "", rotulo: "Ausente" }, { valor: "hematoma intraparenquimatoso menor que 10 cm", rotulo: "< 10 cm" },
+        { valor: "hematoma intraparenquimatoso maior que 10 cm", rotulo: "> 10 cm" }] },
+      { id: "roto", rotulo: "Hematoma (subcapsular ou parenquimatoso) roto", tipo: "check" },
+      { id: "lac", rotulo: "Laceração", tipo: "select", opcoes: [
+        { valor: "", rotulo: "Ausente" }, { valor: "laceração com menos de 1 cm de profundidade", rotulo: "< 1 cm de profundidade" },
+        { valor: "laceração com 1 a 3 cm de profundidade e até 10 cm de extensão", rotulo: "1–3 cm de profundidade e ≤ 10 cm de extensão" },
+        { valor: "laceração com mais de 3 cm de profundidade", rotulo: "> 3 cm de profundidade" }] },
+      { id: "disr", rotulo: "Ruptura parenquimatosa", tipo: "select", opcoes: [
+        { valor: "", rotulo: "Ausente" },
+        { valor: "ruptura parenquimatosa envolvendo 25 a 75% do lobo hepático", rotulo: "25–75% do lobo" },
+        { valor: "ruptura parenquimatosa envolvendo mais de 75% do lobo hepático", rotulo: "> 75% do lobo" }] },
+      { id: "lobo", rotulo: "Lobo", tipo: "select", mostrarSe: { campo: "disr", preenchido: true }, opcoes: [
+        { valor: "[<>]", rotulo: "—" }, { valor: "direito", rotulo: "Direito" }, { valor: "esquerdo", rotulo: "Esquerdo" }] },
+      { id: "vasc", rotulo: "Lesão vascular / sangramento ativo", tipo: "select", opcoes: [
+        { valor: "", rotulo: "Ausente" },
+        { valor: "lesão vascular (pseudoaneurisma ou fístula arteriovenosa) ou sangramento ativo contido no parênquima hepático", rotulo: "Contido no parênquima" },
+        { valor: "sangramento ativo estendendo-se além do parênquima hepático para o peritônio", rotulo: "Para o peritônio" }] },
+      { id: "jux", rotulo: "Lesão venosa justa-hepática (cava retro-hepática ou veias hepáticas centrais)", tipo: "check" },
+      { id: "multi", rotulo: "Lesões múltiplas (sobe um grau, até o III)", tipo: "check" },
+      { id: "hemo", rotulo: "Hemoperitônio", tipo: "select", opcoes: [{ valor: "", rotulo: "Ausente" }, { valor: "pequeno", rotulo: "Pequeno" }, { valor: "moderado", rotulo: "Moderado" }, { valor: "volumoso", rotulo: "Volumoso" }] }
+    ] }
+  ],
+  calculos: [
+    { id: "base", tipo: "regras", regras: [
+      { quando: { algum: [{ campo: "disr", igual: "ruptura parenquimatosa envolvendo mais de 75% do lobo hepático" }, { campo: "jux", igual: true }] }, resultado: "V" },
+      { quando: { algum: [{ campo: "disr", preenchido: true }, { campo: "vasc", igual: "sangramento ativo estendendo-se além do parênquima hepático para o peritônio" }] }, resultado: "IV" },
+      { quando: { algum: [{ campo: "hsc", igual: "hematoma subcapsular acometendo mais de 50% da superfície" }, { campo: "hip", igual: "hematoma intraparenquimatoso maior que 10 cm" },
+        { campo: "roto", igual: true }, { campo: "lac", igual: "laceração com mais de 3 cm de profundidade" }, { campo: "vasc", preenchido: true }] }, resultado: "III" },
+      { quando: { algum: [{ campo: "hsc", igual: "hematoma subcapsular acometendo 10 a 50% da superfície" }, { campo: "hip", preenchido: true },
+        { campo: "lac", igual: "laceração com 1 a 3 cm de profundidade e até 10 cm de extensão" }] }, resultado: "II" },
+      { quando: { algum: [{ campo: "hsc", preenchido: true }, { campo: "lac", preenchido: true }] }, resultado: "I" }
+    ] },
+    { id: "grauf", rotulo: "AAST", tipo: "regras", regras: [
+      { quando: { todos: [{ campo: "multi", igual: true }, { campo: "base", igual: "I" }] }, resultado: "II" },
+      { quando: { todos: [{ campo: "multi", igual: true }, { campo: "base", igual: "II" }] }, resultado: "III" },
+      { quando: { campo: "base", igual: "I" }, resultado: "I" }, { quando: { campo: "base", igual: "II" }, resultado: "II" },
+      { quando: { campo: "base", igual: "III" }, resultado: "III" }, { quando: { campo: "base", igual: "IV" }, resultado: "IV" },
+      { quando: { campo: "base", igual: "V" }, resultado: "V" }
+    ] }
+  ],
+  frases: [
+    { modelo: "Lesão hepática caracterizada por {{lac}}." },
+    { modelo: "Observa-se {{disr}} {{lobo}}." },
+    { modelo: "Observa-se {{hsc}}." },
+    { modelo: "Observa-se {{hip}}." },
+    { modelo: "Hematoma com sinais de ruptura.", quando: { campo: "roto", igual: true } },
+    { modelo: "Há {{vasc}}." },
+    { modelo: "Há sinais de lesão venosa justa-hepática (veia cava retro-hepática ou veias hepáticas centrais).", quando: { campo: "jux", igual: true } },
+    { modelo: "Hemoperitônio {{hemo}}." }
+  ],
+  conclusao: [
+    { modelo: "Trauma hepático (AAST grau {{grauf}})." }
+  ],
+  resumo: [
+    { titulo: "Graus (imagem)", tabela: { cabecalho: ["Grau", "Achados"], linhas: [
+      ["I", "Hematoma subcapsular < 10% da superfície; laceração < 1 cm de profundidade; ruptura capsular"],
+      ["II", "Hematoma subcapsular 10–50%; intraparenquimatoso < 10 cm; laceração 1–3 cm de profundidade e ≤ 10 cm de extensão"],
+      ["III", "Hematoma subcapsular > 50%; hematoma subcapsular ou parenquimatoso roto; intraparenquimatoso > 10 cm; laceração > 3 cm; qualquer lesão com lesão vascular ou sangramento ativo contido no parênquima"],
+      ["IV", "Ruptura parenquimatosa de 25–75% de um lobo; sangramento ativo além do fígado, para o peritônio"],
+      ["V", "Ruptura parenquimatosa > 75% de um lobo; lesão venosa justa-hepática (cava retro-hepática, veias hepáticas centrais)"] ] } },
+    { titulo: "Regras", itens: [
+      "Lesão vascular = pseudoaneurisma ou fístula arteriovenosa: foco de realce na arterial que esmaece na portal.",
+      "Sangramento ativo = contraste extravasado que aumenta ou muda de forma na fase portal/tardia.",
+      "Lesões múltiplas sobem um grau, até o grau III.",
+      "A maioria dos traumas hepáticos, mesmo de alto grau, é tratada de forma não operatória no paciente estável; sangramento ativo favorece angiografia/embolização." ] },
+    { titulo: "Pegadinhas", itens: [
+      "Lobo = lobo anatômico direito (segmentos V–VIII) ou esquerdo (II–IV), não segmento isolado; o caudado conta à parte.",
+      "Laceração que chega às veias hepáticas ou à cava retro-hepática: procurar ativamente lesão venosa justa-hepática (grau V).",
+      "Edema periportal isolado (por reposição volêmica) não é lesão parenquimatosa e não gradua.",
+      "Laceração que atinge a porta hepática: avaliar biloma tardio e lesão de ducto biliar no controle." ] }
+  ],
+  referencias: [
+    "Kozar RA, Crandall M, Shanmuganathan K, et al. Organ injury scaling 2018 update: Spleen, liver, and kidney. J Trauma Acute Care Surg. 2018;85(6):1119-1122."
+  ],
+  casos: [
+    { entrada: { lac: "laceração com menos de 1 cm de profundidade" }, espera: { grauf: "I" } },
+    { entrada: { hsc: "hematoma subcapsular acometendo menos de 10% da superfície", lac: "laceração com menos de 1 cm de profundidade", multi: true }, espera: { grauf: "II" } },
+    { entrada: { hip: "hematoma intraparenquimatoso menor que 10 cm" }, espera: { grauf: "II" } },
+    { entrada: { lac: "laceração com 1 a 3 cm de profundidade e até 10 cm de extensão", multi: true }, espera: { grauf: "III" } },
+    { entrada: { lac: "laceração com menos de 1 cm de profundidade", vasc: "lesão vascular (pseudoaneurisma ou fístula arteriovenosa) ou sangramento ativo contido no parênquima hepático" }, espera: { grauf: "III" } },
+    { entrada: { hip: "hematoma intraparenquimatoso maior que 10 cm" }, espera: { grauf: "III" } },
+    { entrada: { disr: "ruptura parenquimatosa envolvendo 25 a 75% do lobo hepático", lobo: "direito", hemo: "moderado" }, espera: { grauf: "IV" },
+      contem: "Observa-se ruptura parenquimatosa envolvendo 25 a 75% do lobo hepático direito." },
+    { entrada: { lac: "laceração com mais de 3 cm de profundidade", vasc: "sangramento ativo estendendo-se além do parênquima hepático para o peritônio" }, espera: { grauf: "IV" } },
+    { entrada: { lac: "laceração com mais de 3 cm de profundidade", jux: true, hemo: "volumoso" }, espera: { grauf: "V" }, contem: "Trauma hepático (AAST grau V)." },
+    { entrada: { disr: "ruptura parenquimatosa envolvendo mais de 75% do lobo hepático" }, espera: { grauf: "V" } }
+  ]
+});
+
+/* Calculadora própria: lesão renal AAST 2018 (TC). Conteúdo escrito a partir da diretriz primária. */
+(globalThis.tutuCalcs ||= []).push({
+  id: "aast-rim", titulo: "Trauma renal — AAST 2018", aba: "Calculadoras", grupo: "Trauma", modalidade: "TC",
+  palavras: "rim renal trauma laceracao hematoma perirrenal sistema coletor pelve extravasamento urina grau aast plantao",
+  versao: "Kozar RA et al., J Trauma Acute Care Surg 2018",
+  aviso: "Escala de imagem para trauma renal em TC com contraste. Lesão do sistema coletor exige fase excretora (5–10 min). O grau final também considera achados cirúrgicos e patológicos.",
+  secoes: [
+    { id: "r", titulo: "Lesões (marque todas)", campos: [
+      { id: "lado", rotulo: "Rim", tipo: "select", opcoes: [
+        { valor: "do rim [<>]", rotulo: "—" }, { valor: "do rim direito", rotulo: "Direito" }, { valor: "do rim esquerdo", rotulo: "Esquerdo" }] },
+      { id: "bilat", rotulo: "Lesão bilateral (sobe um grau, até o III)", tipo: "check" },
+      { id: "hsc", rotulo: "Hematoma subcapsular e/ou contusão sem laceração", tipo: "check" },
+      { id: "perir", rotulo: "Hematoma perirrenal confinado à fáscia de Gerota", tipo: "check" },
+      { id: "lac", rotulo: "Laceração parenquimatosa", tipo: "select", opcoes: [
+        { valor: "", rotulo: "Ausente" },
+        { valor: "laceração parenquimatosa com até 1 cm de profundidade, sem extravasamento urinário", rotulo: "≤ 1 cm, sem extravasamento" },
+        { valor: "laceração parenquimatosa com mais de 1 cm de profundidade, sem ruptura do sistema coletor", rotulo: "> 1 cm, sem lesão do sistema coletor" },
+        { valor: "laceração parenquimatosa estendendo-se ao sistema coletor, com extravasamento urinário", rotulo: "Atinge o sistema coletor (extravasamento)" }] },
+      { id: "pelve", rotulo: "Laceração da pelve renal e/ou ruptura completa da junção ureteropiélica", tipo: "check" },
+      { id: "vasc", rotulo: "Lesão vascular / sangramento ativo", tipo: "select", opcoes: [
+        { valor: "", rotulo: "Ausente" },
+        { valor: "lesão vascular (pseudoaneurisma ou fístula arteriovenosa) ou sangramento ativo contido na fáscia de Gerota", rotulo: "Contido na Gerota" },
+        { valor: "sangramento ativo estendendo-se além da fáscia de Gerota para o retroperitônio ou peritônio", rotulo: "Além da Gerota" }] },
+      { id: "segm", rotulo: "Vasos segmentares", tipo: "select", opcoes: [
+        { valor: "", rotulo: "Sem lesão" },
+        { valor: "lesão de artéria ou veia segmentar", rotulo: "Lesão de vaso segmentar" },
+        { valor: "infarto segmentar ou completo por trombose vascular, sem sangramento ativo", rotulo: "Infarto por trombose, sem sangramento" }] },
+      { id: "hilo", rotulo: "Grau V", tipo: "select", opcoes: [
+        { valor: "", rotulo: "Ausente" },
+        { valor: "laceração ou avulsão da artéria ou veia renal principal (hilo)", rotulo: "Lesão da artéria/veia renal principal ou avulsão hilar" },
+        { valor: "rim desvascularizado com sangramento ativo", rotulo: "Rim desvascularizado com sangramento ativo" },
+        { valor: "rim fragmentado, com perda da anatomia parenquimatosa identificável", rotulo: "Rim fragmentado (shattered)" }] }
+    ] }
+  ],
+  calculos: [
+    { id: "base", tipo: "regras", regras: [
+      { quando: { campo: "hilo", preenchido: true }, resultado: "V" },
+      { quando: { algum: [{ campo: "lac", igual: "laceração parenquimatosa estendendo-se ao sistema coletor, com extravasamento urinário" }, { campo: "pelve", igual: true },
+        { campo: "segm", preenchido: true }, { campo: "vasc", igual: "sangramento ativo estendendo-se além da fáscia de Gerota para o retroperitônio ou peritônio" }] }, resultado: "IV" },
+      { quando: { algum: [{ campo: "lac", igual: "laceração parenquimatosa com mais de 1 cm de profundidade, sem ruptura do sistema coletor" }, { campo: "vasc", preenchido: true }] }, resultado: "III" },
+      { quando: { algum: [{ campo: "perir", igual: true }, { campo: "lac", preenchido: true }] }, resultado: "II" },
+      { quando: { campo: "hsc", igual: true }, resultado: "I" }
+    ] },
+    { id: "grauf", rotulo: "AAST", tipo: "regras", regras: [
+      { quando: { todos: [{ campo: "bilat", igual: true }, { campo: "base", igual: "I" }] }, resultado: "II" },
+      { quando: { todos: [{ campo: "bilat", igual: true }, { campo: "base", igual: "II" }] }, resultado: "III" },
+      { quando: { campo: "base", igual: "I" }, resultado: "I" }, { quando: { campo: "base", igual: "II" }, resultado: "II" },
+      { quando: { campo: "base", igual: "III" }, resultado: "III" }, { quando: { campo: "base", igual: "IV" }, resultado: "IV" },
+      { quando: { campo: "base", igual: "V" }, resultado: "V" }
+    ] }
+  ],
+  frases: [
+    { modelo: "Observa-se {{hilo}}." },
+    { modelo: "Lesão {{lado}} caracterizada por {{lac}}." },
+    { modelo: "Laceração da pelve renal e/ou ruptura da junção ureteropiélica.", quando: { campo: "pelve", igual: true } },
+    { modelo: "Hematoma subcapsular e/ou contusão parenquimatosa.", quando: { campo: "hsc", igual: true } },
+    { modelo: "Hematoma perirrenal confinado à fáscia de Gerota.", quando: { campo: "perir", igual: true } },
+    { modelo: "Há {{vasc}}." },
+    { modelo: "Há {{segm}}." }
+  ],
+  conclusao: [
+    { modelo: "Trauma {{lado}} (AAST grau {{grauf}}).", quando: { nao: { campo: "bilat", igual: true } } },
+    { modelo: "Trauma renal bilateral (AAST grau {{grauf}}).", quando: { campo: "bilat", igual: true } }
+  ],
+  resumo: [
+    { titulo: "Graus (imagem)", tabela: { cabecalho: ["Grau", "Achados"], linhas: [
+      ["I", "Hematoma subcapsular e/ou contusão parenquimatosa, sem laceração"],
+      ["II", "Hematoma perirrenal confinado à fáscia de Gerota; laceração ≤ 1 cm sem extravasamento urinário"],
+      ["III", "Laceração > 1 cm sem ruptura do sistema coletor ou extravasamento urinário; qualquer lesão com lesão vascular ou sangramento ativo contido na Gerota"],
+      ["IV", "Laceração até o sistema coletor com extravasamento urinário; laceração da pelve renal e/ou ruptura completa da junção ureteropiélica; lesão de artéria ou veia segmentar; sangramento ativo além da Gerota; infarto segmentar ou completo por trombose, sem sangramento ativo"],
+      ["V", "Laceração ou avulsão da artéria/veia renal principal (hilo); rim desvascularizado com sangramento ativo; rim fragmentado, sem anatomia identificável"] ] } },
+    { titulo: "Regras", itens: [
+      "Lesão bilateral sobe um grau, até o grau III.",
+      "Lesão vascular = pseudoaneurisma ou fístula arteriovenosa (realce focal na arterial que esmaece na portal).",
+      "Sangramento ativo = contraste extravasado que cresce ou muda de forma nas fases tardias.",
+      "Extravasamento urinário só se confirma na fase excretora: contraste excretado fora do sistema coletor." ] },
+    { titulo: "Pegadinhas", itens: [
+      "Sem fase excretora não dá para excluir grau IV por lesão do sistema coletor: se houver laceração profunda ou líquido perirrenal, sugerir fase tardia.",
+      "Infarto por trombose sem sangramento é grau IV, mas rim desvascularizado com sangramento ativo é grau V.",
+      "Ausência de contraste no ureter distal na fase excretora sugere ruptura completa da junção ureteropiélica.",
+      "Rim com lesão prévia (cisto, hidronefrose, tumor) sangra com trauma menor; descrever a alteração de base." ] }
+  ],
+  referencias: [
+    "Kozar RA, Crandall M, Shanmuganathan K, et al. Organ injury scaling 2018 update: Spleen, liver, and kidney. J Trauma Acute Care Surg. 2018;85(6):1119-1122."
+  ],
+  casos: [
+    { entrada: { hsc: true }, espera: { grauf: "I" } },
+    { entrada: { hsc: true, bilat: true }, espera: { grauf: "II" }, contem: "Trauma renal bilateral (AAST grau II)." },
+    { entrada: { lado: "do rim direito", perir: true, lac: "laceração parenquimatosa com até 1 cm de profundidade, sem extravasamento urinário" }, espera: { grauf: "II" },
+      contem: "Lesão do rim direito caracterizada por laceração parenquimatosa com até 1 cm de profundidade" },
+    { entrada: { lac: "laceração parenquimatosa com até 1 cm de profundidade, sem extravasamento urinário", bilat: true }, espera: { grauf: "III" } },
+    { entrada: { lac: "laceração parenquimatosa com mais de 1 cm de profundidade, sem ruptura do sistema coletor" }, espera: { grauf: "III" } },
+    { entrada: { hsc: true, vasc: "lesão vascular (pseudoaneurisma ou fístula arteriovenosa) ou sangramento ativo contido na fáscia de Gerota" }, espera: { grauf: "III" } },
+    { entrada: { lac: "laceração parenquimatosa estendendo-se ao sistema coletor, com extravasamento urinário" }, espera: { grauf: "IV" } },
+    { entrada: { pelve: true }, espera: { grauf: "IV" } },
+    { entrada: { segm: "infarto segmentar ou completo por trombose vascular, sem sangramento ativo" }, espera: { grauf: "IV" } },
+    { entrada: { lac: "laceração parenquimatosa com mais de 1 cm de profundidade, sem ruptura do sistema coletor", vasc: "sangramento ativo estendendo-se além da fáscia de Gerota para o retroperitônio ou peritônio" }, espera: { grauf: "IV" } },
+    { entrada: { lado: "do rim esquerdo", hilo: "rim fragmentado, com perda da anatomia parenquimatosa identificável" }, espera: { grauf: "V" },
+      contem: "Trauma do rim esquerdo (AAST grau V)." }
+  ]
+});
+
+/* Calculadora própria: nódulo adrenal incidental (ACR 2017) com washout. Conteúdo escrito a partir das diretrizes primárias. */
+(globalThis.tutuCalcs ||= []).push({
+  id: "adrenal-incidental", titulo: "Nódulo adrenal incidental — ACR 2017 e washout", aba: "Incidentalomas", grupo: "Abdome", modalidade: "TC/RM",
+  palavras: "adrenal suprarrenal adenoma washout lavagem incidentaloma chemical shift",
+  versao: "Mayo-Smith WW et al., JACR 2017",
+  aviso: "Para nódulo adrenal achado incidentalmente em adulto. Não usar em criança, gestante, suspeita clínica de feocromocitoma ou hiperfunção já em investigação.",
+  secoes: [
+    { id: "a", titulo: "Nódulo", campos: [
+      { id: "lado", rotulo: "Lado", tipo: "select", opcoes: [{ valor: "", rotulo: "—" }, { valor: "direita", rotulo: "Direita" }, { valor: "esquerda", rotulo: "Esquerda" }] },
+      { id: "tam", rotulo: "Maior eixo", tipo: "numero", unidade: "cm", precisao: 1 },
+      { id: "sem", rotulo: "Atenuação sem contraste", tipo: "numero", unidade: "UH" },
+      { id: "portal", rotulo: "Fase portal (60–75 s)", tipo: "numero", unidade: "UH" },
+      { id: "tardio", rotulo: "Fase tardia (15 min)", tipo: "numero", unidade: "UH" },
+      { id: "gordura", rotulo: "Gordura macroscópica (mielolipoma)", tipo: "check" },
+      { id: "queda", rotulo: "RM: queda de sinal na fase oposta", tipo: "check" },
+      { id: "estavel", rotulo: "Estável há ≥ 1 ano", tipo: "check" },
+      { id: "onco", rotulo: "Câncer conhecido", tipo: "check" },
+      { id: "conduta", rotulo: "Incluir recomendação de conduta", tipo: "check" }
+    ] }
+  ],
+  calculos: [
+    { id: "apw", rotulo: "Washout absoluto %", tipo: "formula", formula: "round((portal - tardio) / (portal - sem) * 100)", entradas: ["portal", "tardio", "sem"] },
+    { id: "rpw", rotulo: "Washout relativo %", tipo: "formula", formula: "round((portal - tardio) / portal * 100)", entradas: ["portal", "tardio"] },
+    { id: "aspecto", tipo: "regras", regras: [
+      { quando: { campo: "gordura", igual: true }, resultado: "mielolipoma" },
+      { quando: { algum: [{ campo: "sem", maximo: 10 }, { campo: "queda", igual: true }, { campo: "apw", minimo: 60 }, { campo: "rpw", minimo: 40 }] }, resultado: "adenoma" },
+      { quando: { campo: "estavel", igual: true }, resultado: "estável" }
+    ] },
+    { id: "rec", tipo: "regras", regras: [
+      { quando: { campo: "aspecto", em: ["mielolipoma", "adenoma", "estável"] }, resultado: "aspecto benigno, sem necessidade de seguimento por imagem; considerar avaliação hormonal" },
+      { quando: { campo: "tam", menor: 1 }, resultado: "sem necessidade de investigação adicional" },
+      { quando: { todos: [{ campo: "tam", minimo: 4 }, { campo: "onco", igual: true }] }, resultado: "considerar PET-CT ou biópsia" },
+      { quando: { campo: "tam", minimo: 4 }, resultado: "considerar ressecção, após avaliação hormonal" },
+      { quando: { campo: "onco", igual: true }, resultado: "caracterizar com TC com protocolo de washout ou RM com desvio químico; se indeterminado, PET-CT ou biópsia" },
+      { quando: { campo: "tam", maximo: 2 }, resultado: "TC ou RM de adrenal em 12 meses; considerar avaliação hormonal" },
+      { quando: { campo: "tam", menor: 4 }, resultado: "caracterizar com TC com protocolo de washout ou RM com desvio químico; considerar avaliação hormonal" }
+    ] }
+  ],
+  frases: [
+    { modelo: "Nódulo na adrenal {{lado}}, medindo {{tam}} cm, com atenuação de {{sem}} UH sem contraste." },
+    { modelo: "Washout absoluto de {{apw}}% e relativo de {{rpw}}%." },
+    { modelo: "Washout relativo de {{rpw}}%.", quando: { nao: { campo: "sem", preenchido: true } } },
+    { modelo: "Apresenta gordura macroscópica.", quando: { campo: "gordura", igual: true } },
+    { modelo: "Apresenta queda de sinal na sequência em fase oposta.", quando: { campo: "queda", igual: true } }
+  ],
+  conclusao: [
+    { modelo: "Nódulo na adrenal {{lado}} com características de adenoma.", quando: { campo: "aspecto", igual: "adenoma" } },
+    { modelo: "Nódulo na adrenal {{lado}} com características de mielolipoma.", quando: { campo: "aspecto", igual: "mielolipoma" } },
+    { modelo: "Nódulo na adrenal {{lado}} estável, de aspecto benigno.", quando: { campo: "aspecto", igual: "estável" } },
+    { modelo: "Nódulo na adrenal {{lado}}, indeterminado.", quando: { nao: { campo: "aspecto", preenchido: true } } },
+    { modelo: "Recomendação (ACR 2017): {{rec}}.", quando: { campo: "conduta", igual: true } }
+  ],
+  resumo: [
+    { titulo: "Critérios de benignidade (qualquer um)", itens: [
+      "Gordura macroscópica: mielolipoma.",
+      "TC sem contraste ≤ 10 UH: adenoma rico em lipídio.",
+      "RM: queda de sinal na fase oposta (desvio químico).",
+      "Washout absoluto ≥ 60% ou relativo ≥ 40% em protocolo de 15 minutos.",
+      "Estabilidade ≥ 1 ano (sem crescimento significativo)." ] },
+    { titulo: "Fórmulas do washout", itens: [
+      "Absoluto = (portal − tardio) ÷ (portal − sem contraste) × 100.",
+      "Relativo = (portal − tardio) ÷ portal × 100 (quando não há fase sem contraste).",
+      "Fase portal 60–75 s e tardia em 15 min." ] },
+    { titulo: "Conduta por tamanho (sem critério de benignidade)", tabela: { cabecalho: ["Tamanho", "Sem câncer", "Com câncer"], linhas: [
+      ["< 1 cm", "Nada", "Nada"],
+      ["1–2 cm", "TC/RM em 12 meses", "Washout/RM; se indeterminado, PET-CT ou biópsia"],
+      ["2–4 cm", "Washout ou RM desvio químico", "Washout/RM; se indeterminado, PET-CT ou biópsia"],
+      ["≥ 4 cm", "Considerar ressecção", "PET-CT ou biópsia"] ] } },
+    { titulo: "Pegadinhas", itens: [
+      "Feocromocitoma e metástase hipervascular (rim, HCC) podem ter washout alto: avaliação hormonal antes de biópsia.",
+      "Lesão > 10 UH sem contraste, heterogênea ou com crescimento ≥ 20% e ≥ 5 mm em 1 ano é suspeita.",
+      "Avaliação hormonal (cortisol, metanefrinas e, se hipertenso, aldosterona) vale para qualquer incidentaloma ≥ 1 cm." ] }
+  ],
+  referencias: [
+    "Mayo-Smith WW, Song JH, Boland GL, et al. Management of Incidental Adrenal Masses: A White Paper of the ACR Incidental Findings Committee. J Am Coll Radiol. 2017;14(8):1038-1044.",
+    "Fassnacht M, Tsagarakis S, Terzolo M, et al. European Society of Endocrinology clinical practice guidelines on the management of adrenal incidentalomas. Eur J Endocrinol. 2023;189(1):G1-G42."
+  ],
+  casos: [
+    { entrada: { tam: 2.1, sem: 8 }, espera: { aspecto: "adenoma" } },
+    { entrada: { tam: 2.5, sem: 30, portal: 90, tardio: 40 }, espera: { apw: 83, rpw: 56, aspecto: "adenoma" } },
+    { entrada: { tam: 2.5, sem: 35, portal: 80, tardio: 70 }, espera: { apw: 22, aspecto: "", rec: "caracterizar com TC com protocolo de washout ou RM com desvio químico; considerar avaliação hormonal" } },
+    { entrada: { tam: 0.8, sem: 25 }, espera: { rec: "sem necessidade de investigação adicional" } },
+    { entrada: { tam: 1.5, sem: 25 }, espera: { rec: "TC ou RM de adrenal em 12 meses; considerar avaliação hormonal" } },
+    { entrada: { tam: 4.5, sem: 30, onco: true, lado: "esquerda", conduta: true }, espera: { rec: "considerar PET-CT ou biópsia" }, contem: "Nódulo na adrenal esquerda, indeterminado." }
+  ]
+});
+
+/* Calculadora própria: ASPECTS (TC sem contraste no AVC isquêmico agudo). Conteúdo escrito a partir das publicações primárias. */
+(globalThis.tutuCalcs ||= []).push({
+  id: "aspects", titulo: "ASPECTS — isquemia precoce no território da ACM", aba: "Calculadoras", grupo: "Neuro", modalidade: "TC",
+  palavras: "aspects avc acidente vascular cerebral isquemico agudo acm arteria cerebral media trombectomia core infarto plantao",
+  versao: "Barber PA et al., Lancet 2000; diretriz AHA/ASA 2026",
+  aviso: "Só para AVC isquêmico agudo da circulação anterior (território da ACM) em TC sem contraste. Não se aplica a território da ACA, ACP ou circulação posterior, a hemorragia nem a infartos antigos. A indicação de trombectomia é clínica e depende também de angio-TC, tempo, NIHSS e funcionalidade prévia.",
+  secoes: [
+    { id: "a", titulo: "Território da ACM", campos: [
+      { id: "lado", rotulo: "Hemisfério", tipo: "select", opcoes: [
+        { valor: "", rotulo: "—" }, { valor: "direita", rotulo: "Direito" }, { valor: "esquerda", rotulo: "Esquerdo" }] },
+      { id: "regioes", rotulo: "Regiões com isquemia precoce (hipoatenuação ou apagamento focal)", tipo: "multi", opcoes: [
+        { valor: "núcleo caudado (C)", rotulo: "C — caudado", pontos: 1 },
+        { valor: "núcleo lentiforme (L)", rotulo: "L — lentiforme", pontos: 1 },
+        { valor: "cápsula interna (IC)", rotulo: "IC — cápsula interna", pontos: 1 },
+        { valor: "córtex insular (I)", rotulo: "I — ínsula", pontos: 1 },
+        { valor: "córtex frontal opercular anterior (M1)", rotulo: "M1 — anterior (gânglios)", pontos: 1 },
+        { valor: "córtex lateral à ínsula (M2)", rotulo: "M2 — lateral (gânglios)", pontos: 1 },
+        { valor: "córtex temporal posterior (M3)", rotulo: "M3 — posterior (gânglios)", pontos: 1 },
+        { valor: "córtex anterior supraganglionar (M4)", rotulo: "M4 — anterior (supra)", pontos: 1 },
+        { valor: "córtex lateral supraganglionar (M5)", rotulo: "M5 — lateral (supra)", pontos: 1 },
+        { valor: "córtex posterior supraganglionar (M6)", rotulo: "M6 — posterior (supra)", pontos: 1 }] },
+      { id: "hiperdensa", rotulo: "Sinal da artéria cerebral média hiperdensa", tipo: "check" },
+      { id: "conduta", rotulo: "Incluir interpretação para trombectomia", tipo: "check" }
+    ] }
+  ],
+  calculos: [
+    { id: "n", tipo: "soma-pontos", entradas: ["regioes"] },
+    { id: "aspects", rotulo: "ASPECTS", tipo: "formula", formula: "10 - n", entradas: ["n"], precisao: 0 },
+    { id: "faixa", tipo: "regras", regras: [
+      { quando: { campo: "aspects", minimo: 8 }, resultado: "isquemia precoce ausente ou pouco extensa" },
+      { quando: { campo: "aspects", minimo: 6 }, resultado: "isquemia precoce moderada" },
+      { quando: { campo: "aspects", minimo: 3 }, resultado: "isquemia precoce extensa (grande core)" },
+      { quando: { campo: "aspects", minimo: 0 }, resultado: "isquemia precoce muito extensa" }
+    ] },
+    { id: "rec", tipo: "regras", regras: [
+      { quando: { campo: "aspects", minimo: 6 },
+        resultado: "ASPECTS de 6 ou mais preenche o critério de imagem para trombectomia na oclusão proximal da circulação anterior (carótida interna ou M1), até 6 horas (e entre 6 e 24 horas conforme os critérios de seleção da janela tardia), desde que confirmada a oclusão na angio-TC e preenchidos os critérios clínicos (NIHSS 6 ou mais, mRS prévio 0 a 1)" },
+      { quando: { campo: "aspects", minimo: 3 },
+        resultado: "ASPECTS de 3 a 5 (grande core): a trombectomia é recomendada na oclusão de carótida interna ou M1 até 6 horas e, entre 6 e 24 horas, em pacientes com menos de 80 anos, NIHSS 6 ou mais, mRS prévio 0 a 1 e sem efeito de massa significativo" },
+      { quando: { campo: "aspects", minimo: 0 },
+        resultado: "ASPECTS de 0 a 2: a trombectomia pode ser considerada até 6 horas em pacientes selecionados (menos de 80 anos, NIHSS 6 ou mais, mRS prévio 0 a 1, sem efeito de massa significativo); decisão individualizada" }
+    ] }
+  ],
+  frases: [
+    { modelo: "Hipoatenuação e perda da diferenciação córtico-subcortical no território da artéria cerebral média {{lado}}, acometendo as seguintes regiões ASPECTS: {{regioes}}.", quando: { campo: "n", minimo: 1 } },
+    { modelo: "Não há sinais tomográficos de isquemia aguda precoce no território da artéria cerebral média {{lado}}.", quando: { campo: "n", maximo: 0 } },
+    { modelo: "Hiperdensidade espontânea da artéria cerebral média {{lado}} (sinal da artéria hiperdensa), sugestiva de trombo.", quando: { campo: "hiperdensa", igual: true } }
+  ],
+  conclusao: [
+    { modelo: "Sinais de isquemia aguda precoce no território da artéria cerebral média {{lado}} (ASPECTS {{aspects}}).", quando: { campo: "n", minimo: 1 } },
+    { modelo: "Ausência de sinais de isquemia aguda precoce no território da artéria cerebral média {{lado}} (ASPECTS {{aspects}}).", quando: { campo: "n", maximo: 0 } },
+    { modelo: "Sinal da artéria cerebral média {{lado}} hiperdensa, sugestivo de oclusão.", quando: { campo: "hiperdensa", igual: true } },
+    { modelo: "Interpretação (diretriz AHA/ASA 2026): {{rec}}.", quando: { campo: "conduta", igual: true } }
+  ],
+  resumo: [
+    { titulo: "Como pontuar", itens: [
+      "Parte de 10 e subtrai 1 ponto para cada região com sinal de isquemia precoce: hipoatenuação (perda da diferenciação substância cinzenta-branca) ou apagamento focal de sulcos com hipoatenuação. Apagamento isolado, sem hipoatenuação, não deve descontar.",
+      "Avalie em dois níveis axiais: ganglionar (tálamo e núcleos da base) e supraganglionar (logo acima dos núcleos da base, coroa radiada).",
+      "Nível ganglionar (7 regiões): caudado (C), lentiforme (L), cápsula interna (IC), ínsula (I), M1 (córtex anterior), M2 (córtex lateral à ínsula), M3 (córtex posterior).",
+      "Nível supraganglionar (3 regiões): M4, M5 e M6 (anterior, lateral e posterior), acima de M1, M2 e M3.",
+      "Use janela estreita (por exemplo, largura 40 e nível 40) e compare sempre com o hemisfério contralateral; reconstruções finas e multiplanares ajudam." ] },
+    { titulo: "Interpretação", tabela: { cabecalho: ["ASPECTS", "Significado", "Trombectomia (oclusão de ACI/M1)"], linhas: [
+      ["8–10", "Isquemia ausente ou pequena", "Critério de imagem preenchido até 6 h; 6–24 h conforme critérios da janela tardia"],
+      ["6–7", "Isquemia moderada", "Critério de imagem preenchido até 6 h; 6–24 h conforme critérios da janela tardia"],
+      ["3–5", "Grande core", "Recomendada até 24 h em selecionados (6–24 h: menos de 80 anos, sem efeito de massa)"],
+      ["0–2", "Core muito extenso", "Pode ser considerada até 6 h em selecionados"] ] } },
+    { titulo: "Pegadinhas de plantão", itens: [
+      "No estudo original, ASPECTS de 7 ou menos se associou a pior desfecho funcional e a mais hemorragia sintomática após trombólise.",
+      "Infarto antigo, leucoaraiose e artefato de feixe na fossa média podem simular hipoatenuação; compare com o lado oposto e com exames prévios.",
+      "O ASPECTS só vale para a ACM: infarto no território da ACA ou da ACP não desconta pontos.",
+      "Sinal da ACM hiperdensa reforça oclusão proximal, mas a confirmação é pela angio-TC.",
+      "Critérios clínicos da diretriz (resumo): NIHSS 6 ou mais e mRS prévio 0 a 1; idade e efeito de massa pesam nos cenários de grande core e janela tardia." ] }
+  ],
+  referencias: [
+    "Barber PA, Demchuk AM, Zhang J, Buchan AM. Validity and reliability of a quantitative computed tomography score in predicting outcome of hyperacute stroke before thrombolytic therapy. ASPECTS Study Group. Alberta Stroke Programme Early CT Score. Lancet. 2000;355(9216):1670-1674.",
+    "Prabhakaran S, Gonzalez NR, Zachrison KS, et al. 2026 Guideline for the Early Management of Patients With Acute Ischemic Stroke: A Guideline From the American Heart Association/American Stroke Association. Stroke. 2026 (publicado online em 26/01/2026)."
+  ],
+  casos: [
+    { entrada: { lado: "esquerda", regioes: [] }, espera: { n: 0, aspects: 10 }, contem: "Ausência de sinais de isquemia aguda precoce no território da artéria cerebral média esquerda (ASPECTS 10)." },
+    { entrada: { lado: "direita", regioes: ["núcleo lentiforme (L)", "córtex insular (I)"], hiperdensa: true }, espera: { aspects: 8 }, contem: "Sinal da artéria cerebral média direita hiperdensa" },
+    { entrada: { lado: "esquerda", regioes: ["núcleo lentiforme (L)", "córtex insular (I)", "córtex lateral à ínsula (M2)", "cápsula interna (IC)"], conduta: true },
+      espera: { aspects: 6, faixa: "isquemia precoce moderada" }, contem: "ASPECTS de 6 ou mais" },
+    { entrada: { lado: "esquerda", regioes: ["núcleo lentiforme (L)", "córtex insular (I)", "córtex lateral à ínsula (M2)", "cápsula interna (IC)", "córtex lateral supraganglionar (M5)"] },
+      espera: { aspects: 5, faixa: "isquemia precoce extensa (grande core)" } },
+    { entrada: { lado: "direita", regioes: ["núcleo caudado (C)", "núcleo lentiforme (L)", "cápsula interna (IC)", "córtex insular (I)", "córtex frontal opercular anterior (M1)", "córtex lateral à ínsula (M2)", "córtex temporal posterior (M3)"] },
+      espera: { aspects: 3 } },
+    { entrada: { lado: "direita", regioes: ["núcleo caudado (C)", "núcleo lentiforme (L)", "cápsula interna (IC)", "córtex insular (I)", "córtex frontal opercular anterior (M1)", "córtex lateral à ínsula (M2)", "córtex temporal posterior (M3)", "córtex anterior supraganglionar (M4)"], conduta: true },
+      espera: { aspects: 2, faixa: "isquemia precoce muito extensa" }, contem: "ASPECTS de 0 a 2" }
+  ]
+});
+
+/* Calculadora própria: Bosniak 2019 (massa cística renal, TC/RM). Conteúdo escrito a partir da diretriz primária. */
+(globalThis.tutuCalcs ||= []).push({
+  id: "bosniak", titulo: "Bosniak 2019 — massa cística renal", aba: "Calculadoras", grupo: "Abdome", modalidade: "TC/RM",
+  palavras: "rim renal cisto complexo septo nodulo iif",
+  versao: "Silverman SG et al., Radiology 2019 (v2019)",
+  aviso: "Só para massa cística (< 25% de componente sólido realçante) estudada em TC ou RM com protocolo adequado. Não usar para massa sólida, infecção, inflamação, lesão vascular ou doença cística hereditária.",
+  secoes: [
+    { id: "l", titulo: "Lesão", campos: [
+      { id: "mod", rotulo: "Método", tipo: "select", opcoes: [{ valor: "TC", rotulo: "TC" }, { valor: "RM", rotulo: "RM" }] },
+      { id: "lado", rotulo: "Rim", tipo: "select", opcoes: [{ valor: "", rotulo: "—" }, { valor: "no rim direito", rotulo: "Direito" }, { valor: "no rim esquerdo", rotulo: "Esquerdo" }] },
+      { id: "terco", rotulo: "Terço", tipo: "select", opcoes: [{ valor: "", rotulo: "—" }, { valor: "superior", rotulo: "Superior" }, { valor: "médio", rotulo: "Médio" }, { valor: "inferior", rotulo: "Inferior" }] },
+      { id: "tam", rotulo: "Maior eixo", tipo: "numero", unidade: "cm", precisao: 1 },
+      { id: "comp", rotulo: "Parede e septos (achado mais avançado)", tipo: "select", opcoes: [
+        { valor: "", rotulo: "—" },
+        { valor: "com nódulo com realce", rotulo: "Nódulo com realce (≥ 4 mm obtuso ou qualquer de margem aguda)" },
+        { valor: "com parede ou septo espesso (≥ 4 mm) ou irregular, com realce", rotulo: "Parede/septo ≥ 4 mm ou irregular (protrusão ≤ 3 mm), com realce" },
+        { valor: "com parede ou septos lisos minimamente espessados (3 mm), com realce", rotulo: "Parede/septo liso de 3 mm com realce" },
+        { valor: "com quatro ou mais septos finos, com realce", rotulo: "≥ 4 septos finos (≤ 2 mm) com realce" },
+        { valor: "com um a três septos finos", rotulo: "1–3 septos finos (≤ 2 mm)" },
+        { valor: "de paredes finas e lisas, sem septos", rotulo: "Parede fina e lisa, sem septos" }] },
+      { id: "cont", rotulo: "Conteúdo", tipo: "select", mostrarSe: { campo: "comp", igual: "de paredes finas e lisas, sem septos" }, opcoes: [
+        { valor: "", rotulo: "—" },
+        { valor: "com conteúdo líquido simples", rotulo: "Líquido simples (TC −9 a 20 HU; RM igual ao líquor)" },
+        { valor: "com conteúdo homogêneo hiperatenuante (≥ 70 UH sem contraste)", rotulo: "TC: ≥ 70 HU homogêneo sem contraste" },
+        { valor: "com conteúdo homogêneo de 21 a 30 UH na fase portal", rotulo: "TC: 21–30 HU homogêneo na fase portal" },
+        { valor: "com conteúdo homogêneo de 21 a 69 UH sem contraste", rotulo: "TC: 21–69 HU homogêneo sem contraste (indeterminado)" },
+        { valor: "com conteúdo homogêneo de baixa atenuação, pequeno demais para caracterizar", rotulo: "TC: baixa atenuação, pequeno demais" },
+        { valor: "com conteúdo homogêneo acentuadamente hiperintenso em T2", rotulo: "RM: T2 homogêneo muito hiperintenso" },
+        { valor: "com conteúdo homogêneo acentuadamente hiperintenso em T1 (≥ 2,5 vezes o parênquima)", rotulo: "RM: T1 FS homogêneo ≥ 2,5× parênquima" },
+        { valor: "com conteúdo heterogeneamente hiperintenso em T1 com supressão de gordura", rotulo: "RM: T1 FS heterogeneamente hiperintenso" }] },
+      { id: "conduta", rotulo: "Incluir recomendação de conduta", tipo: "check" }
+    ] }
+  ],
+  calculos: [
+    { id: "classe", rotulo: "Bosniak", tipo: "regras", regras: [
+      { quando: { campo: "comp", igual: "com nódulo com realce" }, resultado: "IV" },
+      { quando: { campo: "comp", igual: "com parede ou septo espesso (≥ 4 mm) ou irregular, com realce" }, resultado: "III" },
+      { quando: { campo: "comp", em: ["com parede ou septos lisos minimamente espessados (3 mm), com realce", "com quatro ou mais septos finos, com realce"] }, resultado: "IIF" },
+      { quando: { campo: "cont", igual: "com conteúdo heterogeneamente hiperintenso em T1 com supressão de gordura" }, resultado: "IIF" },
+      { quando: { campo: "comp", igual: "com um a três septos finos" }, resultado: "II" },
+      { quando: { campo: "cont", em: ["com conteúdo homogêneo hiperatenuante (≥ 70 UH sem contraste)", "com conteúdo homogêneo de 21 a 30 UH na fase portal",
+        "com conteúdo homogêneo de baixa atenuação, pequeno demais para caracterizar", "com conteúdo homogêneo acentuadamente hiperintenso em T2",
+        "com conteúdo homogêneo acentuadamente hiperintenso em T1 (≥ 2,5 vezes o parênquima)"] }, resultado: "II" },
+      { quando: { campo: "cont", igual: "com conteúdo líquido simples" }, resultado: "I" }
+    ] },
+    { id: "rec", tipo: "regras", regras: [
+      { quando: { campo: "cont", igual: "com conteúdo homogêneo de 21 a 69 UH sem contraste" }, resultado: "lesão indeterminada; sugere-se caracterização com TC com protocolo renal ou RM" },
+      { quando: { campo: "classe", igual: "IV" }, resultado: "alta probabilidade de malignidade (cerca de 90%); avaliação urológica" },
+      { quando: { campo: "classe", igual: "III" }, resultado: "probabilidade intermediária de malignidade (cerca de 50%); avaliação urológica (tratamento ou vigilância ativa)" },
+      { quando: { campo: "classe", igual: "IIF" }, resultado: "controle por TC ou RM em 6 e 12 meses e, depois, anual até completar 5 anos" },
+      { quando: { campo: "classe", em: ["I", "II"] }, resultado: "benigna; sem necessidade de seguimento" }
+    ] }
+  ],
+  frases: [
+    { modelo: "Lesão cística {{lado}}, no terço {{terco}}, medindo {{tam}} cm, {{comp}}." },
+    { modelo: "Apresenta-se {{cont}}." }
+  ],
+  conclusao: [
+    { modelo: "Lesão cística {{lado}} (Bosniak {{classe}})." },
+    { modelo: "Recomendação (Bosniak 2019): {{rec}}.", quando: { campo: "conduta", igual: true } }
+  ],
+  resumo: [
+    { titulo: "Definições que mudam a classe", itens: [
+      "Fina ≤ 2 mm; minimamente espessada 3 mm; espessa ≥ 4 mm (parede ou septo).",
+      "Irregular = protrusão focal ≤ 3 mm com margens obtusas. Nódulo = protrusão ≥ 4 mm com margens obtusas, ou de qualquer tamanho com margem aguda.",
+      "Realce: TC ≥ 20 UH entre sem contraste e contrastado (10–19 UH é duvidoso); na RM, realce inequívoco na subtração.",
+      "Calcificação não muda a classe na versão 2019; se impedir avaliar o realce, prefira RM." ] },
+    { titulo: "Classes", tabela: { cabecalho: ["Classe", "Achado", "Conduta"], linhas: [
+      ["I", "Parede fina e lisa, sem septos, líquido simples", "Benigna, sem seguimento"],
+      ["II", "1–3 septos finos; ou homogêneo ≥ 70 UH sem contraste, 21–30 UH portal, pequeno demais; RM: T2 ou T1 muito hiperintenso homogêneo", "Benigna, sem seguimento"],
+      ["IIF", "Parede/septo liso de 3 mm com realce; ≥ 4 septos finos; RM: T1 FS heterogêneo", "6 e 12 meses, depois anual até 5 anos"],
+      ["III", "Parede ou septo ≥ 4 mm ou irregular, com realce", "≈ 50% maligna; urologia"],
+      ["IV", "Nódulo com realce", "≈ 90% maligna; urologia"] ] } },
+    { titulo: "Pegadinhas", itens: [
+      "Massa homogênea de 21–69 UH em TC sem contraste não é classificável: pedir TC com protocolo renal ou RM.",
+      "Componente sólido realçante > 25% do volume → tratar como massa sólida, não Bosniak.",
+      "IIF que fica 5 anos estável é considerada benigna; progressão de espessura ou surgimento de nódulo sobe a classe." ] }
+  ],
+  referencias: [
+    "Silverman SG, Pedrosa I, Ellis JH, et al. Bosniak Classification of Cystic Renal Masses, Version 2019: An Update Proposal and Needs Assessment. Radiology. 2019;292(2):475-488."
+  ],
+  casos: [
+    { entrada: { comp: "com nódulo com realce" }, espera: { classe: "IV" } },
+    { entrada: { comp: "com parede ou septo espesso (≥ 4 mm) ou irregular, com realce" }, espera: { classe: "III" } },
+    { entrada: { comp: "com quatro ou mais septos finos, com realce" }, espera: { classe: "IIF" } },
+    { entrada: { comp: "com um a três septos finos" }, espera: { classe: "II" } },
+    { entrada: { comp: "de paredes finas e lisas, sem septos", cont: "com conteúdo líquido simples", lado: "no rim direito", terco: "superior", tam: 2.3, conduta: true },
+      espera: { classe: "I" }, contem: "Lesão cística no rim direito (Bosniak I)." },
+    { entrada: { comp: "de paredes finas e lisas, sem septos", cont: "com conteúdo homogêneo de 21 a 69 UH sem contraste", conduta: true }, espera: { classe: "" }, contem: "indeterminada" }
+  ]
+});
+
+/* Calculadora própria: CAD-RADS 2.0 (angio-TC de coronárias). Conteúdo escrito a partir do consenso primário (SCCT/ACR/NASCI e sociedades). */
+(globalThis.tutuCalcs ||= []).push({
+  id: "cadrads", titulo: "CAD-RADS 2.0 — angio-TC de coronárias", aba: "Calculadoras", grupo: "Vascular", modalidade: "TC",
+  palavras: "cad rads coronaria angiotomografia coronariana estenose placa alto risco hrp carga de placa calcio stent enxerto ffr-tc dor toracica",
+  versao: "Cury RC et al., 2022 (CAD-RADS 2.0)",
+  aviso: "Para angio-TC de coronárias em pacientes com dor torácica estável ou aguda (ou avaliação de doença coronariana). Não usar para escore de cálcio isolado sem angio-TC, nem para avaliação de anomalias coronarianas isoladas (use o modificador E). Classifique pela estenose máxima em segmento com diâmetro de 1,5 mm ou mais.",
+  secoes: [
+    { id: "e", titulo: "Estenose", campos: [
+      { id: "contexto", rotulo: "Contexto clínico", tipo: "select", opcoes: [
+        { valor: "estável", rotulo: "Dor torácica estável" }, { valor: "aguda", rotulo: "Dor torácica aguda" }] },
+      { id: "estenose", rotulo: "Estenose luminal máxima", tipo: "select", opcoes: [
+        { valor: "", rotulo: "—" },
+        { valor: "ausente", rotulo: "0% (sem placa)" },
+        { valor: "mínima (1–24%)", rotulo: "1–24% ou placa sem estenose" },
+        { valor: "discreta (25–49%)", rotulo: "25–49%" },
+        { valor: "moderada (50–69%)", rotulo: "50–69%" },
+        { valor: "acentuada (70–99%)", rotulo: "70–99%" },
+        { valor: "oclusão total (100%)", rotulo: "100% (oclusão)" }] },
+      { id: "local", rotulo: "Local da estenose máxima (ex.: no terço proximal da artéria descendente anterior)", tipo: "texto",
+        mostrarSe: { campo: "estenose", em: ["mínima (1–24%)", "discreta (25–49%)", "moderada (50–69%)", "acentuada (70–99%)", "oclusão total (100%)"] } },
+      { id: "tce", rotulo: "Tronco da coronária esquerda com estenose de 50% ou mais", tipo: "check" },
+      { id: "tri", rotulo: "Doença triarterial obstrutiva (70% ou mais nos três territórios)", tipo: "check" },
+      { id: "naoDiag", rotulo: "Segmentos não diagnósticos (N)", tipo: "check" }
+    ] },
+    { id: "p", titulo: "Carga de placa e placa de alto risco", campos: [
+      { id: "cac", rotulo: "Escore de cálcio (Agatston)", tipo: "numero" },
+      { id: "sis", rotulo: "Escore de envolvimento segmentar (nº de segmentos com placa, 0–16)", tipo: "numero" },
+      { id: "pvis", rotulo: "Estimativa visual da carga de placa", tipo: "select", opcoes: [
+        { valor: "", rotulo: "—" },
+        { valor: "P1", rotulo: "P1: 1–2 vasos com placa leve" },
+        { valor: "P2", rotulo: "P2: 1–2 vasos moderada ou 3 vasos leve" },
+        { valor: "P3", rotulo: "P3: 3 vasos moderada ou 1 vaso acentuada" },
+        { valor: "P4", rotulo: "P4: 2–3 vasos com placa acentuada" }] },
+      { id: "hrpf", rotulo: "Características de alto risco (HRP = 2 ou mais)", tipo: "multi", opcoes: [
+        { valor: "remodelamento positivo", rotulo: "Remodelamento positivo", pontos: 1 },
+        { valor: "baixa atenuação (menor que 30 UH)", rotulo: "Baixa atenuação (< 30 HU)", pontos: 1 },
+        { valor: "calcificações puntiformes", rotulo: "Calcificação puntiforme (spotty)", pontos: 1 },
+        { valor: "sinal do anel de guardanapo", rotulo: "Sinal do anel (napkin-ring)", pontos: 1 }] }
+    ] },
+    { id: "m", titulo: "Modificadores", campos: [
+      { id: "isq", rotulo: "Isquemia (FFR-TC ou perfusão por TC)", tipo: "select", opcoes: [
+        { valor: "", rotulo: "Não avaliada" },
+        { valor: "positiva para isquemia (FFR-TC de 0,75 ou menos ou defeito de perfusão)", rotulo: "I+ (FFR-TC ≤ 0,75)" },
+        { valor: "limítrofe (FFR-TC entre 0,76 e 0,80)", rotulo: "I+/− (0,76–0,80)" },
+        { valor: "negativa para isquemia (FFR-TC maior que 0,80)", rotulo: "I− (FFR-TC > 0,80)" }] },
+      { id: "stent", rotulo: "Stent coronariano (S)", tipo: "check" },
+      { id: "enxerto", rotulo: "Enxerto de revascularização (G)", tipo: "check" },
+      { id: "exc", rotulo: "Exceção não aterosclerótica (E: anomalia, dissecção, aneurisma, ponte, vasculite…)", tipo: "check" },
+      { id: "exctxt", rotulo: "Qual exceção", tipo: "texto", mostrarSe: { campo: "exc", igual: true } },
+      { id: "conduta", rotulo: "Incluir recomendação de conduta", tipo: "check" }
+    ] }
+  ],
+  calculos: [
+    { id: "cat", rotulo: "CAD-RADS", tipo: "regras", regras: [
+      { quando: { todos: [{ campo: "naoDiag", igual: true }, { nao: { campo: "estenose", em: ["moderada (50–69%)", "acentuada (70–99%)", "oclusão total (100%)"] } },
+        { nao: { campo: "tce", igual: true } }, { nao: { campo: "tri", igual: true } }] }, resultado: "N" },
+      { quando: { campo: "estenose", igual: "oclusão total (100%)" }, resultado: "5" },
+      { quando: { algum: [{ campo: "tce", igual: true }, { campo: "tri", igual: true }] }, resultado: "4B" },
+      { quando: { campo: "estenose", igual: "acentuada (70–99%)" }, resultado: "4A" },
+      { quando: { campo: "estenose", igual: "moderada (50–69%)" }, resultado: "3" },
+      { quando: { campo: "estenose", igual: "discreta (25–49%)" }, resultado: "2" },
+      { quando: { campo: "estenose", igual: "mínima (1–24%)" }, resultado: "1" },
+      { quando: { campo: "estenose", igual: "ausente" }, resultado: "0" }
+    ] },
+    { id: "p", rotulo: "Carga", tipo: "regras", regras: [
+      { quando: { campo: "cat", igual: "0" }, resultado: null },
+      { quando: { algum: [{ campo: "cac", minimo: 1000 }, { campo: "sis", minimo: 8 }, { campo: "pvis", igual: "P4" }] }, resultado: "P4" },
+      { quando: { algum: [{ campo: "cac", minimo: 301 }, { campo: "sis", minimo: 5 }, { campo: "pvis", igual: "P3" }] }, resultado: "P3" },
+      { quando: { algum: [{ campo: "cac", minimo: 101 }, { campo: "sis", minimo: 3 }, { campo: "pvis", igual: "P2" }] }, resultado: "P2" },
+      { quando: { algum: [{ campo: "cac", minimo: 1 }, { campo: "sis", minimo: 1 }, { campo: "pvis", igual: "P1" }] }, resultado: "P1" }
+    ] },
+    { id: "nhrp", tipo: "soma-pontos", entradas: ["hrpf"] },
+    { id: "hrp", tipo: "regras", regras: [
+      { quando: { todos: [{ campo: "nhrp", minimo: 2 }, { nao: { campo: "cat", igual: "0" } }] }, resultado: "HRP" }
+    ] },
+    { id: "nh", tipo: "regras", regras: [
+      { quando: { todos: [{ campo: "naoDiag", igual: true }, { campo: "cat", diferente: "N" }, { campo: "hrp", igual: "HRP" }] }, resultado: "/N/HRP" },
+      { quando: { todos: [{ campo: "naoDiag", igual: true }, { campo: "cat", diferente: "N" }] }, resultado: "/N" },
+      { quando: { campo: "hrp", igual: "HRP" }, resultado: "/HRP" }
+    ] },
+    { id: "tA", tipo: "regras", regras: [
+      { quando: { todos: [{ campo: "p", igual: "P1" }, { campo: "nh", igual: "/N/HRP" }] }, resultado: "/P1/N/HRP" },
+      { quando: { todos: [{ campo: "p", igual: "P1" }, { campo: "nh", igual: "/N" }] }, resultado: "/P1/N" },
+      { quando: { todos: [{ campo: "p", igual: "P1" }, { campo: "nh", igual: "/HRP" }] }, resultado: "/P1/HRP" },
+      { quando: { todos: [{ campo: "p", igual: "P1" }, { nao: { campo: "nh", preenchido: true } }] }, resultado: "/P1" },
+      { quando: { todos: [{ campo: "p", igual: "P2" }, { campo: "nh", igual: "/N/HRP" }] }, resultado: "/P2/N/HRP" },
+      { quando: { todos: [{ campo: "p", igual: "P2" }, { campo: "nh", igual: "/N" }] }, resultado: "/P2/N" },
+      { quando: { todos: [{ campo: "p", igual: "P2" }, { campo: "nh", igual: "/HRP" }] }, resultado: "/P2/HRP" },
+      { quando: { todos: [{ campo: "p", igual: "P2" }, { nao: { campo: "nh", preenchido: true } }] }, resultado: "/P2" },
+      { quando: { todos: [{ campo: "p", igual: "P3" }, { campo: "nh", igual: "/N/HRP" }] }, resultado: "/P3/N/HRP" },
+      { quando: { todos: [{ campo: "p", igual: "P3" }, { campo: "nh", igual: "/N" }] }, resultado: "/P3/N" },
+      { quando: { todos: [{ campo: "p", igual: "P3" }, { campo: "nh", igual: "/HRP" }] }, resultado: "/P3/HRP" },
+      { quando: { todos: [{ campo: "p", igual: "P3" }, { nao: { campo: "nh", preenchido: true } }] }, resultado: "/P3" },
+      { quando: { todos: [{ campo: "p", igual: "P4" }, { campo: "nh", igual: "/N/HRP" }] }, resultado: "/P4/N/HRP" },
+      { quando: { todos: [{ campo: "p", igual: "P4" }, { campo: "nh", igual: "/N" }] }, resultado: "/P4/N" },
+      { quando: { todos: [{ campo: "p", igual: "P4" }, { campo: "nh", igual: "/HRP" }] }, resultado: "/P4/HRP" },
+      { quando: { todos: [{ campo: "p", igual: "P4" }, { nao: { campo: "nh", preenchido: true } }] }, resultado: "/P4" },
+      { quando: { todos: [{ nao: { campo: "p", preenchido: true } }, { campo: "nh", igual: "/N/HRP" }] }, resultado: "/N/HRP" },
+      { quando: { todos: [{ nao: { campo: "p", preenchido: true } }, { campo: "nh", igual: "/N" }] }, resultado: "/N" },
+      { quando: { todos: [{ nao: { campo: "p", preenchido: true } }, { campo: "nh", igual: "/HRP" }] }, resultado: "/HRP" }
+    ] },
+    { id: "tI", tipo: "regras", regras: [
+      { quando: { campo: "isq", igual: "positiva para isquemia (FFR-TC de 0,75 ou menos ou defeito de perfusão)" }, resultado: "/I+" },
+      { quando: { campo: "isq", igual: "limítrofe (FFR-TC entre 0,76 e 0,80)" }, resultado: "/I+/−" },
+      { quando: { campo: "isq", igual: "negativa para isquemia (FFR-TC maior que 0,80)" }, resultado: "/I−" }
+    ] },
+    { id: "ge", tipo: "regras", regras: [
+      { quando: { todos: [{ campo: "enxerto", igual: true }, { campo: "exc", igual: true }] }, resultado: "/G/E" },
+      { quando: { campo: "enxerto", igual: true }, resultado: "/G" },
+      { quando: { campo: "exc", igual: true }, resultado: "/E" }
+    ] },
+    { id: "sge", tipo: "regras", regras: [
+      { quando: { todos: [{ campo: "stent", igual: true }, { campo: "ge", igual: "/G/E" }] }, resultado: "/S/G/E" },
+      { quando: { todos: [{ campo: "stent", igual: true }, { campo: "ge", igual: "/G" }] }, resultado: "/S/G" },
+      { quando: { todos: [{ campo: "stent", igual: true }, { campo: "ge", igual: "/E" }] }, resultado: "/S/E" },
+      { quando: { campo: "stent", igual: true }, resultado: "/S" },
+      { quando: { campo: "ge", igual: "/G/E" }, resultado: "/G/E" },
+      { quando: { campo: "ge", igual: "/G" }, resultado: "/G" },
+      { quando: { campo: "ge", igual: "/E" }, resultado: "/E" }
+    ] },
+    { id: "pdesc", tipo: "regras", regras: [
+      { quando: { campo: "p", igual: "P1" }, resultado: "leve (P1)" }, { quando: { campo: "p", igual: "P2" }, resultado: "moderada (P2)" },
+      { quando: { campo: "p", igual: "P3" }, resultado: "acentuada (P3)" }, { quando: { campo: "p", igual: "P4" }, resultado: "extensa (P4)" }
+    ] },
+    { id: "desc", tipo: "regras", regras: [
+      { quando: { campo: "cat", igual: "N" }, resultado: "Exame não diagnóstico para exclusão de estenose significativa em parte dos segmentos coronarianos" },
+      { quando: { campo: "cat", igual: "5" }, resultado: "Doença arterial coronariana aterosclerótica com oclusão total" },
+      { quando: { todos: [{ campo: "cat", igual: "4B" }, { campo: "tce", igual: true }] }, resultado: "Doença arterial coronariana aterosclerótica obstrutiva com acometimento do tronco da coronária esquerda" },
+      { quando: { campo: "cat", igual: "4B" }, resultado: "Doença arterial coronariana aterosclerótica obstrutiva triarterial" },
+      { quando: { campo: "cat", igual: "4A" }, resultado: "Doença arterial coronariana aterosclerótica com estenose luminal máxima acentuada, de 70 a 99%" },
+      { quando: { campo: "cat", igual: "3" }, resultado: "Doença arterial coronariana aterosclerótica com estenose luminal máxima moderada, de 50 a 69%" },
+      { quando: { campo: "cat", igual: "2" }, resultado: "Doença arterial coronariana aterosclerótica com estenose luminal máxima discreta, de 25 a 49%" },
+      { quando: { campo: "cat", igual: "1" }, resultado: "Doença arterial coronariana aterosclerótica com estenose luminal mínima, de 1 a 24%, ou placa sem estenose" },
+      { quando: { campo: "cat", igual: "0" }, resultado: "Ausência de placas ateroscleróticas ou de estenoses coronarianas" }
+    ] },
+    { id: "rec", tipo: "regras", regras: [
+      // Dor torácica aguda.
+      { quando: { todos: [{ campo: "contexto", igual: "aguda" }, { campo: "cat", igual: "N" }] }, resultado: "síndrome coronariana aguda (SCA) não pode ser excluída; avaliação adicional ou alternativa é necessária" },
+      { quando: { todos: [{ campo: "contexto", igual: "aguda" }, { campo: "cat", igual: "0" }] }, resultado: "SCA altamente improvável; sem necessidade de investigação adicional para SCA (se troponina elevada, considerar outras causas)" },
+      { quando: { todos: [{ campo: "contexto", igual: "aguda" }, { campo: "cat", igual: "1" }, { campo: "p", em: ["P3", "P4"] }] }, resultado: "SCA improvável; sem investigação adicional para SCA; seguimento ambulatorial para modificação agressiva dos fatores de risco e terapia preventiva" },
+      { quando: { todos: [{ campo: "contexto", igual: "aguda" }, { campo: "cat", igual: "1" }] }, resultado: "SCA improvável; sem investigação adicional para SCA; seguimento ambulatorial para modificação dos fatores de risco e terapia preventiva" },
+      { quando: { todos: [{ campo: "contexto", igual: "aguda" }, { campo: "cat", igual: "2" }, { campo: "p", em: ["P3", "P4"] }] }, resultado: "SCA menos provável; considerar internação com avaliação cardiológica se suspeita clínica alta, troponina elevada ou placa de alto risco; seguimento ambulatorial para modificação agressiva dos fatores de risco e terapia preventiva" },
+      { quando: { todos: [{ campo: "contexto", igual: "aguda" }, { campo: "cat", igual: "2" }] }, resultado: "SCA menos provável; considerar internação com avaliação cardiológica se suspeita clínica alta, troponina elevada ou placa de alto risco; seguimento ambulatorial para modificação dos fatores de risco e terapia preventiva" },
+      { quando: { todos: [{ campo: "contexto", igual: "aguda" }, { campo: "cat", igual: "3" }] }, resultado: "SCA possível; considerar internação com avaliação cardiológica e avaliação funcional; terapia preventiva agressiva e antianginosa conforme diretriz; se isquemia demonstrada, considerar cineangiocoronariografia" },
+      { quando: { todos: [{ campo: "contexto", igual: "aguda" }, { campo: "cat", igual: "4A" }] }, resultado: "SCA provável; internação com avaliação cardiológica; considerar cineangiocoronariografia ou avaliação funcional" },
+      { quando: { todos: [{ campo: "contexto", igual: "aguda" }, { campo: "cat", igual: "4B" }] }, resultado: "SCA provável; internação com avaliação cardiológica; cineangiocoronariografia recomendada" },
+      { quando: { todos: [{ campo: "contexto", igual: "aguda" }, { campo: "cat", igual: "5" }] }, resultado: "SCA muito provável; internação com avaliação cardiológica; cineangiocoronariografia de urgência e revascularização se houver suspeita de oclusão aguda" },
+      // Dor torácica estável.
+      { quando: { campo: "cat", igual: "N" }, resultado: "avaliação adicional ou alternativa pode ser necessária" },
+      { quando: { campo: "cat", igual: "0" }, resultado: "sem necessidade de investigação cardíaca adicional; considerar causas não ateroscleróticas da dor torácica" },
+      { quando: { todos: [{ campo: "cat", em: ["1", "2"] }, { campo: "p", em: ["P3", "P4"] }] }, resultado: "sem necessidade de investigação cardíaca adicional; considerar causas não ateroscleróticas da dor; modificação agressiva dos fatores de risco e terapia preventiva" },
+      { quando: { todos: [{ campo: "cat", igual: "1" }, { nao: { campo: "p", igual: "P2" } }] }, resultado: "sem necessidade de investigação cardíaca adicional; considerar causas não ateroscleróticas da dor; considerar modificação dos fatores de risco e terapia preventiva" },
+      { quando: { campo: "cat", em: ["1", "2"] }, resultado: "sem necessidade de investigação cardíaca adicional; considerar causas não ateroscleróticas da dor; modificação dos fatores de risco e terapia preventiva" },
+      { quando: { campo: "cat", igual: "3" }, resultado: "considerar avaliação funcional (FFR-TC, perfusão por TC ou teste de isquemia); modificação agressiva dos fatores de risco, terapia preventiva e antianginosa conforme diretriz; se isquemia demonstrada, considerar cineangiocoronariografia" },
+      { quando: { campo: "cat", igual: "4A" }, resultado: "considerar cineangiocoronariografia ou avaliação funcional; terapia preventiva agressiva, antianginosa e opções de revascularização conforme diretriz" },
+      { quando: { campo: "cat", igual: "4B" }, resultado: "cineangiocoronariografia recomendada; terapia preventiva agressiva, antianginosa e opções de revascularização conforme diretriz" },
+      { quando: { campo: "cat", igual: "5" }, resultado: "considerar cineangiocoronariografia, avaliação funcional e/ou de viabilidade; terapia preventiva agressiva, antianginosa e opções de revascularização conforme diretriz" }
+    ] }
+  ],
+  frases: [
+    { modelo: "Não há placas ateroscleróticas ou estenoses nas artérias coronárias.", quando: { campo: "estenose", igual: "ausente" } },
+    { modelo: "Estenose luminal máxima {{estenose}} {{local}}.", quando: { campo: "estenose", em: ["mínima (1–24%)", "discreta (25–49%)", "moderada (50–69%)", "acentuada (70–99%)"] } },
+    { modelo: "Estenose luminal máxima {{estenose}}.", quando: { todos: [{ campo: "estenose", em: ["mínima (1–24%)", "discreta (25–49%)", "moderada (50–69%)", "acentuada (70–99%)"] }, { nao: { campo: "local", preenchido: true } }] } },
+    { modelo: "Oclusão total {{local}}.", quando: { campo: "estenose", igual: "oclusão total (100%)" } },
+    { modelo: "Oclusão coronariana total.", quando: { todos: [{ campo: "estenose", igual: "oclusão total (100%)" }, { nao: { campo: "local", preenchido: true } }] } },
+    { modelo: "Estenose de 50% ou mais no tronco da coronária esquerda.", quando: { campo: "tce", igual: true } },
+    { modelo: "Doença obstrutiva (estenose de 70% ou mais) nos três territórios coronarianos.", quando: { campo: "tri", igual: true } },
+    { modelo: "Segmentos com qualidade não diagnóstica: [<>].", quando: { campo: "naoDiag", igual: true } },
+    { modelo: "Placa com características de alto risco: {{hrpf}}.", quando: { campo: "hrp", igual: "HRP" } },
+    { modelo: "Placa com {{hrpf}}, sem preencher critério de placa de alto risco (exige duas ou mais características).", quando: { campo: "nhrp", igual: 1 } },
+    { modelo: "Escore de cálcio coronariano (Agatston): {{cac}}." },
+    { modelo: "Escore de envolvimento segmentar: {{sis}} segmento(s) com placa." },
+    { modelo: "Carga de placa aterosclerótica {{pdesc}}." },
+    { modelo: "Avaliação funcional por TC {{isq}}." },
+    { modelo: "Stent coronariano: [<>].", quando: { campo: "stent", igual: true } },
+    { modelo: "Enxerto de revascularização miocárdica: [<>].", quando: { campo: "enxerto", igual: true } },
+    { modelo: "Alteração coronariana não aterosclerótica: {{exctxt}}." }
+  ],
+  conclusao: [
+    { modelo: "{{desc}} (CAD-RADS {{cat}}{{tA}}{{tI}}{{sge}}).", quando: { todos: [{ campo: "tA", preenchido: true }, { campo: "tI", preenchido: true }, { campo: "sge", preenchido: true }] } },
+    { modelo: "{{desc}} (CAD-RADS {{cat}}{{tA}}{{tI}}).", quando: { todos: [{ campo: "tA", preenchido: true }, { campo: "tI", preenchido: true }, { nao: { campo: "sge", preenchido: true } }] } },
+    { modelo: "{{desc}} (CAD-RADS {{cat}}{{tA}}{{sge}}).", quando: { todos: [{ campo: "tA", preenchido: true }, { nao: { campo: "tI", preenchido: true } }, { campo: "sge", preenchido: true }] } },
+    { modelo: "{{desc}} (CAD-RADS {{cat}}{{tA}}).", quando: { todos: [{ campo: "tA", preenchido: true }, { nao: { campo: "tI", preenchido: true } }, { nao: { campo: "sge", preenchido: true } }] } },
+    { modelo: "{{desc}} (CAD-RADS {{cat}}{{tI}}{{sge}}).", quando: { todos: [{ nao: { campo: "tA", preenchido: true } }, { campo: "tI", preenchido: true }, { campo: "sge", preenchido: true }] } },
+    { modelo: "{{desc}} (CAD-RADS {{cat}}{{tI}}).", quando: { todos: [{ nao: { campo: "tA", preenchido: true } }, { campo: "tI", preenchido: true }, { nao: { campo: "sge", preenchido: true } }] } },
+    { modelo: "{{desc}} (CAD-RADS {{cat}}{{sge}}).", quando: { todos: [{ nao: { campo: "tA", preenchido: true } }, { nao: { campo: "tI", preenchido: true } }, { campo: "sge", preenchido: true }] } },
+    { modelo: "{{desc}} (CAD-RADS {{cat}}).", quando: { todos: [{ nao: { campo: "tA", preenchido: true } }, { nao: { campo: "tI", preenchido: true } }, { nao: { campo: "sge", preenchido: true } }] } },
+    { modelo: "Recomendação (CAD-RADS 2.0, dor torácica {{contexto}}): {{rec}}.", quando: { campo: "conduta", igual: true } },
+    { modelo: "A presença de placa de alto risco justifica terapia preventiva mais agressiva.", quando: { todos: [{ campo: "conduta", igual: true }, { campo: "hrp", igual: "HRP" }] } }
+  ],
+  resumo: [
+    { titulo: "Categorias de estenose", tabela: { cabecalho: ["CAD-RADS", "Estenose máxima", "Dor estável", "Dor aguda"], linhas: [
+      ["0", "0% (sem placa)", "Sem investigação adicional; causas não ateroscleróticas", "SCA altamente improvável"],
+      ["1", "1–24% ou placa sem estenose", "Sem investigação; prevenção conforme P", "SCA improvável; prevenção ambulatorial"],
+      ["2", "25–49%", "Sem investigação; prevenção conforme P", "SCA menos provável; internar se troponina/HRP/suspeita alta"],
+      ["3", "50–69%", "Considerar avaliação funcional", "SCA possível; considerar internação e teste funcional"],
+      ["4A", "70–99% em 1–2 vasos", "Cineangiocoronariografia ou teste funcional", "SCA provável; internação"],
+      ["4B", "TCE ≥ 50% ou triarterial ≥ 70%", "Cineangiocoronariografia recomendada", "SCA provável; internação e cineangiocoronariografia"],
+      ["5", "100% (oclusão)", "Cineangiocoronariografia, teste funcional e/ou viabilidade", "SCA muito provável; cineangiocoronariografia urgente"],
+      ["N", "Exame não diagnóstico", "Avaliação adicional ou alternativa", "SCA não excluída"] ] } },
+    { titulo: "Carga de placa (P)", tabela: { cabecalho: ["P", "Escore de cálcio", "Segmentos com placa (SIS)", "Visual"], linhas: [
+      ["P1 leve", "1–100", "1–2", "1–2 vasos com placa leve"],
+      ["P2 moderada", "101–300", "3–4", "1–2 vasos moderada ou 3 vasos leve"],
+      ["P3 acentuada", "301–999", "5–7", "3 vasos moderada ou 1 vaso acentuada"],
+      ["P4 extensa", "1000 ou mais", "8 ou mais", "2–3 vasos com placa acentuada"] ] } },
+    { titulo: "Modificadores e notação", itens: [
+      "Ordem: categoria / P / N / HRP / I / S / G / E (ex.: CAD-RADS 3/P3/HRP/S; CAD-RADS 4A/P2/I−).",
+      "P não se aplica a CAD-RADS 0. Se mais de um método de carga de placa for usado, vale o mais grave.",
+      "N: se algum segmento diagnóstico tem estenose de 50% ou mais, classifique normalmente e acrescente /N; se não há estenose de 50% ou mais nos segmentos avaliáveis, a categoria é CAD-RADS N.",
+      "HRP: duas ou mais entre remodelamento positivo, baixa atenuação (menor que 30 UH), calcificação puntiforme e sinal do anel de guardanapo.",
+      "I (FFR-TC ou perfusão): I+ se FFR-TC de 0,75 ou menos; I+/− entre 0,76 e 0,80; I− acima de 0,80.",
+      "S = stent; G = enxerto; E = exceção não aterosclerótica (anomalia, dissecção, aneurisma, vasculite, compressão extrínseca)." ] },
+    { titulo: "Pegadinhas de plantão", itens: [
+      "A categoria segue a maior estenose em vaso de 1,5 mm ou mais; descreva o segmento no corpo do laudo.",
+      "Estenose de 50% ou mais no tronco já é 4B, mesmo com o restante da árvore normal.",
+      "Placa de alto risco ou carga de placa P3–P4 pede prevenção mais agressiva mesmo em CAD-RADS 1–2; na dor aguda, HRP com estenose não grave pode justificar observação.",
+      "Stent: avalie a luz intrastent; reestenose entra na categoria de estenose normalmente.",
+      "Escore de cálcio sozinho subestima a carga quando há muita placa não calcificada; use também o SIS ou a estimativa visual." ] }
+  ],
+  referencias: [
+    "Cury RC, Leipsic J, Abbara S, et al. CAD-RADS 2.0 – 2022 Coronary Artery Disease – Reporting and Data System: An Expert Consensus Document of the Society of Cardiovascular Computed Tomography (SCCT), the American College of Cardiology (ACC), the American College of Radiology (ACR), and the North America Society of Cardiovascular Imaging (NASCI). J Cardiovasc Comput Tomogr. 2022;16(6):536-557.",
+    "Cury RC, Leipsic J, Abbara S, et al. CAD-RADS 2.0 – 2022 Coronary Artery Disease – Reporting and Data System. Radiol Cardiothorac Imaging. 2022;4(5):e220183."
+  ],
+  casos: [
+    { entrada: { estenose: "ausente", conduta: true }, espera: { cat: "0", p: "" }, contem: "Ausência de placas ateroscleróticas ou de estenoses coronarianas (CAD-RADS 0)." },
+    { entrada: { estenose: "mínima (1–24%)", cac: 45 }, espera: { cat: "1", p: "P1" }, contem: "(CAD-RADS 1/P1)." },
+    { entrada: { estenose: "discreta (25–49%)", cac: 350, conduta: true }, espera: { cat: "2", p: "P3" }, contem: "modificação agressiva" },
+    { entrada: { estenose: "moderada (50–69%)", local: "no terço proximal da artéria descendente anterior", sis: 4, cac: 120,
+      hrpf: ["remodelamento positivo", "baixa atenuação (menor que 30 UH)"], stent: true },
+      espera: { cat: "3", p: "P2", tA: "/P2/HRP", sge: "/S" }, contem: "(CAD-RADS 3/P2/HRP/S)." },
+    { entrada: { estenose: "acentuada (70–99%)", pvis: "P2", isq: "negativa para isquemia (FFR-TC maior que 0,80)" }, espera: { cat: "4A" }, contem: "(CAD-RADS 4A/P2/I−)." },
+    { entrada: { estenose: "moderada (50–69%)", tce: true, cac: 1000 }, espera: { cat: "4B", p: "P4" }, contem: "tronco da coronária esquerda (CAD-RADS 4B/P4)." },
+    { entrada: { estenose: "acentuada (70–99%)", tri: true, sis: 9, contexto: "aguda", conduta: true }, espera: { cat: "4B" }, contem: "cineangiocoronariografia recomendada" },
+    { entrada: { estenose: "oclusão total (100%)", sis: 5, enxerto: true, exc: true, exctxt: "ponte miocárdica no terço médio da artéria descendente anterior" },
+      espera: { cat: "5" }, contem: "(CAD-RADS 5/P3/G/E)." },
+    { entrada: { estenose: "discreta (25–49%)", naoDiag: true, sis: 3, stent: true }, espera: { cat: "N" }, contem: "(CAD-RADS N/P2/S)." },
+    { entrada: { estenose: "moderada (50–69%)", naoDiag: true, cac: 400 }, espera: { cat: "3" }, contem: "(CAD-RADS 3/P3/N)." },
+    { entrada: { estenose: "acentuada (70–99%)", sis: 6, isq: "positiva para isquemia (FFR-TC de 0,75 ou menos ou defeito de perfusão)", hrpf: ["calcificações puntiformes", "sinal do anel de guardanapo"], stent: true },
+      espera: { cat: "4A" }, contem: "(CAD-RADS 4A/P3/HRP/I+/S)." },
+    { entrada: { estenose: "mínima (1–24%)", hrpf: ["remodelamento positivo"] }, espera: { cat: "1", hrp: "" }, contem: "sem preencher critério" }
+  ]
+});
+
+/* Calculadora própria: Doppler renal (rim nativo e enxerto) — IR, razões de velocidade e tardus parvus. Conteúdo escrito a partir das publicações primárias. */
+(globalThis.tutuCalcs ||= []).push({
+  id: "doppler-renal", titulo: "Doppler renal — nativo e enxerto (IR, estenose da artéria renal)", aba: "Plantão", grupo: "Vascular", modalidade: "US",
+  palavras: "doppler renal indice resistividade ir vps velocidade pico sistolico razao renal aortica renal iliaca tardus parvus tempo aceleracao estenose arteria renal transplante enxerto hipertensao renovascular plantao",
+  versao: "Critérios de Strandness (Kohler 1986; Hoffmann 1991), Stavros 1992, de Morais 2003",
+  aviso: "Adultos. Em crianças pequenas o IR normal é mais alto (até ~0,80 no lactente) e os limiares de estenose não foram validados. O IR é inespecífico: varia com a frequência cardíaca, a pressão arterial, a idade e a complacência vascular. Estenose de artéria acessória e estenoses segmentares escapam facilmente.",
+  secoes: [
+    { id: "e", titulo: "Exame", campos: [
+      { id: "rim", rotulo: "Rim", tipo: "select", opcoes: [
+        { valor: "nativo", rotulo: "Rim nativo" }, { valor: "enxerto", rotulo: "Enxerto renal" }] },
+      { id: "lado", rotulo: "Lado", tipo: "select", mostrarSe: { campo: "rim", igual: "nativo" }, opcoes: [
+        { valor: "", rotulo: "—" }, { valor: "direita", rotulo: "Direito" }, { valor: "esquerda", rotulo: "Esquerdo" }] }
+    ] },
+    { id: "a", titulo: "Artéria renal principal", campos: [
+      { id: "semfluxo", rotulo: "Ausência de fluxo na artéria renal", tipo: "check" },
+      { id: "vps_ar", rotulo: "VPS máxima da artéria renal", tipo: "numero", unidade: "cm/s" },
+      { id: "vps_ao", rotulo: "VPS da aorta (próximo às renais)", tipo: "numero", unidade: "cm/s", mostrarSe: { campo: "rim", igual: "nativo" } },
+      { id: "vps_il", rotulo: "VPS da artéria ilíaca externa", tipo: "numero", unidade: "cm/s", mostrarSe: { campo: "rim", igual: "enxerto" } }
+    ] },
+    { id: "i", titulo: "Artérias intrarrenais (segmentares / interlobares)", campos: [
+      { id: "vps_i", rotulo: "VPS intrarrenal", tipo: "numero", unidade: "cm/s" },
+      { id: "vdf_i", rotulo: "VDF intrarrenal", tipo: "numero", unidade: "cm/s" },
+      { id: "ta", rotulo: "Tempo de aceleração", tipo: "numero", unidade: "ms" },
+      { id: "pico", rotulo: "Perda do pico sistólico precoce (onda arredondada)", tipo: "check" },
+      { id: "reverso", rotulo: "Fluxo diastólico reverso", tipo: "check", mostrarSe: { campo: "rim", igual: "enxerto" } },
+      { id: "conduta", rotulo: "Incluir recomendação de conduta", tipo: "check" }
+    ] }
+  ],
+  calculos: [
+    { id: "ir", rotulo: "IR", tipo: "formula", formula: "(vps_i - vdf_i) / vps_i", entradas: ["vps_i", "vdf_i"], precisao: 2 },
+    { id: "ia", rotulo: "IA (m/s²)", tipo: "formula", formula: "((vps_i - vdf_i) / 100) / (ta / 1000)", entradas: ["vps_i", "vdf_i", "ta"], precisao: 1 },
+    { id: "rra", rotulo: "Razão renal-aórtica", tipo: "formula", formula: "vps_ar / vps_ao", entradas: ["vps_ar", "vps_ao"], precisao: 1 },
+    { id: "rri", rotulo: "Razão renal-ilíaca", tipo: "formula", formula: "vps_ar / vps_il", entradas: ["vps_ar", "vps_il"], precisao: 1 },
+    { id: "tardus", tipo: "regras", regras: [
+      { quando: { campo: "pico", igual: true }, resultado: "presente" },
+      { quando: { todos: [{ campo: "rim", igual: "nativo" }, { algum: [{ campo: "ta", minimo: 70 }, { campo: "ia", menor: 3 }] }] }, resultado: "presente" },
+      { quando: { todos: [{ campo: "rim", igual: "enxerto" }, { campo: "ta", minimo: 100 }] }, resultado: "presente" }
+    ] },
+    { id: "est", rotulo: "Artéria renal", tipo: "regras", regras: [
+      { quando: { todos: [{ campo: "rim", igual: "nativo" }, { campo: "semfluxo", igual: true }] }, resultado: "ausência de fluxo, compatível com oclusão" },
+      { quando: { todos: [{ campo: "rim", igual: "nativo" }, { campo: "vps_ar", minimo: 180 }, { campo: "rra", minimo: 3.5 }] },
+        resultado: "estenose hemodinamicamente significativa (≥ 60%)" },
+      { quando: { todos: [{ campo: "rim", igual: "nativo" }, { campo: "vps_ar", minimo: 200 }, { nao: { campo: "rra", preenchido: true } }] },
+        resultado: "estenose provavelmente significativa (≥ 60%), pela velocidade de pico sistólico" },
+      { quando: { todos: [{ campo: "rim", igual: "nativo" }, { campo: "vps_ar", minimo: 180 }, { campo: "rra", menor: 3.5 }] },
+        resultado: "estenose sem repercussão hemodinâmica significativa (< 60%)" },
+      { quando: { todos: [{ campo: "rim", igual: "nativo" }, { campo: "vps_ar", minimo: 180 }] },
+        resultado: "velocidade elevada, indeterminada sem a razão renal-aórtica" },
+      { quando: { todos: [{ campo: "rim", igual: "nativo" }, { campo: "tardus", igual: "presente" }] },
+        resultado: "padrão tardus parvus intrarrenal, sugestivo de estenose proximal significativa não caracterizada diretamente" },
+      { quando: { todos: [{ campo: "rim", igual: "nativo" }, { campo: "vps_ar", menor: 180 }] },
+        resultado: "sem sinais de estenose hemodinamicamente significativa" },
+      { quando: { todos: [{ campo: "rim", igual: "enxerto" }, { campo: "semfluxo", igual: true }] }, resultado: "ausência de fluxo, compatível com trombose ou oclusão" },
+      { quando: { todos: [{ campo: "rim", igual: "enxerto" }, { algum: [{ campo: "vps_ar", minimo: 250 },
+        { todos: [{ campo: "vps_ar", maior: 200 }, { algum: [{ campo: "rri", maior: 1.8 }, { campo: "tardus", igual: "presente" }] }] }] }] },
+        resultado: "achados compatíveis com estenose significativa" },
+      { quando: { todos: [{ campo: "rim", igual: "enxerto" }, { algum: [{ campo: "vps_ar", maior: 200 }, { campo: "rri", maior: 1.8 }, { campo: "tardus", igual: "presente" }] }] },
+        resultado: "achados indiretos ou limítrofes de estenose" },
+      { quando: { todos: [{ campo: "rim", igual: "enxerto" }, { campo: "vps_ar", maximo: 200 }] }, resultado: "sem sinais de estenose significativa" }
+    ] },
+    { id: "positivo", tipo: "regras", regras: [
+      { quando: { campo: "est", em: ["ausência de fluxo, compatível com oclusão", "estenose hemodinamicamente significativa (≥ 60%)",
+        "estenose provavelmente significativa (≥ 60%), pela velocidade de pico sistólico", "velocidade elevada, indeterminada sem a razão renal-aórtica",
+        "padrão tardus parvus intrarrenal, sugestivo de estenose proximal significativa não caracterizada diretamente",
+        "ausência de fluxo, compatível com trombose ou oclusão", "achados compatíveis com estenose significativa", "achados indiretos ou limítrofes de estenose"] }, resultado: "sim" }
+    ] },
+    { id: "irint", rotulo: "IR", tipo: "regras", regras: [
+      { quando: { todos: [{ campo: "rim", igual: "enxerto" }, { campo: "reverso", igual: true }] },
+        resultado: "fluxo diastólico reverso, que pode indicar trombose da veia renal ou disfunção grave do enxerto" },
+      { quando: { todos: [{ campo: "rim", igual: "enxerto" }, { campo: "ir", maior: 0.8 }] },
+        resultado: "índice de resistividade elevado (> 0,80), achado inespecífico" },
+      { quando: { todos: [{ campo: "rim", igual: "enxerto" }, { campo: "ir", maximo: 0.8 }] }, resultado: "índice de resistividade dentro do esperado" },
+      { quando: { todos: [{ campo: "rim", igual: "nativo" }, { campo: "ir", minimo: 0.8 }] },
+        resultado: "índice de resistividade acentuadamente elevado (≥ 0,80), sugerindo doença parenquimatosa ou vascular intrarrenal" },
+      { quando: { todos: [{ campo: "rim", igual: "nativo" }, { campo: "ir", maior: 0.7 }] }, resultado: "índice de resistividade elevado (> 0,70), achado inespecífico" },
+      { quando: { todos: [{ campo: "rim", igual: "nativo" }, { campo: "ir", maximo: 0.7 }] }, resultado: "índice de resistividade dentro da normalidade" }
+    ] }
+  ],
+  frases: [
+    { modelo: "Ausência de fluxo detectável na artéria renal ao estudo Doppler.", quando: { campo: "semfluxo", igual: true } },
+    { modelo: "Artéria renal {{lado}} com velocidade de pico sistólico de {{vps_ar}} cm/s.", quando: { campo: "rim", igual: "nativo" } },
+    { modelo: "Artéria renal principal com velocidade de pico sistólico de {{vps_ar}} cm/s.", quando: { todos: [{ campo: "rim", igual: "nativo" }, { nao: { campo: "lado", preenchido: true } }] } },
+    { modelo: "Razão renal-aórtica de {{rra}} (velocidade de pico sistólico da aorta de {{vps_ao}} cm/s)." },
+    { modelo: "Artéria renal do enxerto com velocidade de pico sistólico de {{vps_ar}} cm/s.", quando: { campo: "rim", igual: "enxerto" } },
+    { modelo: "Razão entre as velocidades de pico sistólico da artéria renal e da artéria ilíaca externa de {{rri}}." },
+    { modelo: "Artérias intrarrenais com índice de resistividade de {{ir}}." },
+    { modelo: "Tempo de aceleração de {{ta}} ms; índice de aceleração estimado em {{ia}} m/s²." },
+    { modelo: "Perda do pico sistólico precoce nas artérias intrarrenais, com morfologia de onda do tipo tardus parvus.", quando: { campo: "pico", igual: true } },
+    { modelo: "Ondas intrarrenais com padrão tardus parvus.", quando: { todos: [{ campo: "tardus", igual: "presente" }, { campo: "pico", igual: false }] } },
+    { modelo: "Fluxo diastólico reverso nas artérias intrarrenais.", quando: { campo: "reverso", igual: true } }
+  ],
+  conclusao: [
+    { modelo: "Doppler da artéria renal {{lado}}: {{est}}.", quando: { campo: "rim", igual: "nativo" } },
+    { modelo: "Doppler da artéria renal: {{est}}.", quando: { todos: [{ campo: "rim", igual: "nativo" }, { nao: { campo: "lado", preenchido: true } }] } },
+    { modelo: "Doppler da artéria renal do enxerto: {{est}}.", quando: { campo: "rim", igual: "enxerto" } },
+    { modelo: "Artérias intrarrenais: {{irint}}." },
+    { modelo: "Recomenda-se prosseguir a investigação com angio-TC, angio-RM ou angiografia, conforme a função renal e o contexto clínico.",
+      quando: { todos: [{ campo: "conduta", igual: true }, { campo: "positivo", igual: "sim" }] } },
+    { modelo: "No enxerto, correlacionar com a função renal, o nível sérico de imunossupressor e, se necessário, biópsia.",
+      quando: { todos: [{ campo: "conduta", igual: true }, { campo: "rim", igual: "enxerto" }, { algum: [{ campo: "ir", maior: 0.8 }, { campo: "reverso", igual: true }] }] } }
+  ],
+  resumo: [
+    { titulo: "Fórmulas", itens: [
+      "Índice de resistividade (IR) = (VPS − VDF) / VPS, medido em artérias segmentares ou interlobares (polos e terço médio; use a média de 3 medidas).",
+      "Razão renal-aórtica (RRA) = VPS máxima da artéria renal / VPS da aorta abdominal próximo à origem das renais.",
+      "Razão renal-ilíaca (enxerto) = VPS máxima da artéria do enxerto / VPS da artéria ilíaca externa a montante da anastomose.",
+      "Tempo de aceleração (TA) = do início da sístole até o primeiro pico sistólico.",
+      "Índice de aceleração (IA) = inclinação da subida sistólica em m/s². A calculadora aproxima por (VPS − VDF) / TA, tomando a VDF como a velocidade no início da sístole; prefira a medida direta do aparelho quando disponível." ] },
+    { titulo: "Rim nativo — estenose da artéria renal (critérios de Strandness)", tabela: { cabecalho: ["Grau", "VPS da artéria renal", "RRA"], linhas: [
+      ["Normal", "< 180 cm/s", "< 3,5"],
+      ["Estenose < 60%", "≥ 180 cm/s", "< 3,5"],
+      ["Estenose ≥ 60%", "≥ 180 cm/s", "≥ 3,5"],
+      ["Oclusão", "Sem fluxo; rim geralmente < 9 cm com sinais parenquimatosos de baixa amplitude", "—"] ] } },
+    { titulo: "Rim nativo — sinais intrarrenais", itens: [
+      "Tardus parvus (estenose proximal, em geral ≥ 70–80%): TA ≥ 70 ms (0,07 s), IA < 3 m/s² e perda do pico sistólico precoce — este último é o sinal de melhor acurácia na pattern recognition.",
+      "IR normal no adulto ≤ 0,70. Assimetria > 0,05 entre os rins pode indicar estenose no lado de IR mais baixo.",
+      "IR ≥ 0,80 sugere doença parenquimatosa/vascular intrarrenal avançada e prediz pior resposta da pressão arterial e da função renal à revascularização.",
+      "Muitos serviços usam VPS > 200 cm/s como limiar isolado de estenose ≥ 60% quando a RRA não é confiável." ] },
+    { titulo: "Enxerto renal", tabela: { cabecalho: ["Parâmetro", "Sugere estenose da artéria do enxerto"], linhas: [
+      ["VPS da artéria renal", "> 200 cm/s (mais sensível) a ≥ 250 cm/s (mais específico)"],
+      ["Razão renal / ilíaca externa", "> 1,8"],
+      ["TA intrarrenal", "≥ 100 ms (0,1 s), com onda tardus parvus"],
+      ["Turbilhonamento pós-estenótico", "Aliasing e espectro alargado logo após o ponto de maior velocidade"] ] } },
+    { titulo: "IR no enxerto", itens: [
+      "IR > 0,80 é inespecífico: rejeição aguda, necrose tubular aguda, toxicidade por inibidor de calcineurina, obstrução, coleção comprimindo o rim, trombose venosa, bradicardia.",
+      "Fluxo diastólico reverso: pensar em trombose da veia renal (sem fluxo venoso) ou disfunção grave do enxerto; é urgência.",
+      "IR muito baixo com tardus parvus: estenose proximal da artéria do enxerto ou da ilíaca." ] },
+    { titulo: "Pegadinhas de plantão", itens: [
+      "Ângulo de insonação ≤ 60° e cursor alinhado ao jato; com ângulo maior a VPS fica superestimada.",
+      "Aorta com velocidade baixa (aneurisma, insuficiência cardíaca, estenose aórtica) aumenta a RRA de forma espúria; aorta muito rápida a reduz.",
+      "Artérias renais acessórias existem em cerca de 1/4 dos rins e raramente são bem vistas: VPS normal na artéria principal não exclui estenose de acessória.",
+      "Displasia fibromuscular acomete o terço médio/distal: amostre a artéria inteira, não só a origem.",
+      "No enxerto, velocidades altas junto à anastomose por tortuosidade ou angulação são comuns; valorize quando houver turbilhonamento pós-estenótico e alterações intrarrenais.",
+      "Bradicardia aumenta o IR; taquicardia o reduz." ] }
+  ],
+  referencias: [
+    "Kohler TR, Zierler RE, Martin RL, et al. Noninvasive diagnosis of renal artery stenosis by ultrasonic duplex scanning. J Vasc Surg. 1986;4(5):450-456.",
+    "Hoffmann U, Edwards JM, Carter S, et al. Role of duplex scanning for the detection of atherosclerotic renal artery disease. Kidney Int. 1991;39(6):1232-1239.",
+    "Olin JW, Piedmonte MR, Young JR, et al. The utility of duplex ultrasound scanning of the renal arteries for diagnosing significant renal artery stenosis. Ann Intern Med. 1995;122(11):833-838.",
+    "Stavros AT, Parker SH, Yakes WF, et al. Segmental stenosis of the renal artery: pattern recognition of tardus and parvus abnormalities with duplex sonography. Radiology. 1992;184(2):487-492.",
+    "Radermacher J, Chavan A, Bleck J, et al. Use of Doppler ultrasonography to predict the outcome of therapy for renal-artery stenosis. N Engl J Med. 2001;344(6):410-417.",
+    "de Morais RH, Muglia VF, Mamere AE, et al. Duplex Doppler sonography of transplant renal artery stenosis. J Clin Ultrasound. 2003;31(3):135-141."
+  ],
+  casos: [
+    { entrada: { rim: "nativo", lado: "direita", vps_ar: 120, vps_ao: 80, vps_i: 40, vdf_i: 14, ta: 50 }, espera: { ir: 0.65, rra: 1.5, est: "sem sinais de estenose hemodinamicamente significativa", irint: "índice de resistividade dentro da normalidade" }, contem: "Artéria renal direita com velocidade de pico sistólico de 120 cm/s." },
+    { entrada: { rim: "nativo", vps_ar: 190, vps_ao: 70, vps_i: 30, vdf_i: 10 }, espera: { est: "estenose sem repercussão hemodinâmica significativa (< 60%)" } },
+    { entrada: { rim: "nativo", vps_ar: 320, vps_ao: 80, conduta: true }, espera: { rra: 4, est: "estenose hemodinamicamente significativa (≥ 60%)" }, contem: "angio-TC" },
+    { entrada: { rim: "nativo", vps_ar: 210 }, espera: { est: "estenose provavelmente significativa (≥ 60%), pela velocidade de pico sistólico" } },
+    { entrada: { rim: "nativo", vps_i: 25, vdf_i: 12, ta: 100 }, contem: "índice de aceleração estimado em 1,3 m/s²", espera: { tardus: "presente", est: "padrão tardus parvus intrarrenal, sugestivo de estenose proximal significativa não caracterizada diretamente" } },
+    { entrada: { rim: "nativo", vps_ar: 100, vps_i: 50, vdf_i: 8 }, espera: { ir: 0.84, irint: "índice de resistividade acentuadamente elevado (≥ 0,80), sugerindo doença parenquimatosa ou vascular intrarrenal" } },
+    { entrada: { rim: "enxerto", vps_ar: 260, vps_il: 110 }, espera: { est: "achados compatíveis com estenose significativa" }, contem: "artéria ilíaca externa de 2,4", naoContem: "aórtica" },
+    { entrada: { rim: "enxerto", vps_ar: 220, vps_il: 150 }, espera: { est: "achados indiretos ou limítrofes de estenose" } },
+    { entrada: { rim: "enxerto", vps_ar: 150, vps_il: 120, vps_i: 40, vdf_i: 6, conduta: true }, espera: { est: "sem sinais de estenose significativa", irint: "índice de resistividade elevado (> 0,80), achado inespecífico" }, contem: "imunossupressor" },
+    { entrada: { rim: "enxerto", vps_ar: 90, reverso: true }, espera: { irint: "fluxo diastólico reverso, que pode indicar trombose da veia renal ou disfunção grave do enxerto" } }
+  ]
+});
+
+/* Calculadora própria: TFG estimada CKD-EPI 2021 (creatinina, sem raça) e lembrete sobre contraste (ACR/NKF). Conteúdo escrito a partir das publicações primárias. */
+(globalThis.tutuCalcs ||= []).push({
+  id: "egfr", titulo: "TFG estimada — CKD-EPI 2021 (creatinina) e contraste", aba: "Calculadoras", grupo: "Contraste", modalidade: "TC/RM",
+  palavras: "tfg egfr taxa de filtracao glomerular creatinina ckd-epi funcao renal contraste iodado gadolinio nefropatia insuficiencia renal",
+  versao: "Inker LA et al., N Engl J Med 2021; consensos ACR/NKF 2020–2021",
+  aviso: "Só para adultos (18 anos ou mais) com creatinina estável. Não usar em lesão renal aguda (a creatinina não reflete a função real), diálise, gestação, amputação, extremos de massa muscular ou dieta, nem em crianças. Creatinina em mg/dL (µmol/L ÷ 88,4).",
+  secoes: [
+    { id: "d", titulo: "Dados", campos: [
+      { id: "sexo", rotulo: "Sexo", tipo: "select", opcoes: [
+        { valor: "", rotulo: "—" }, { valor: "feminino", rotulo: "Feminino" }, { valor: "masculino", rotulo: "Masculino" }] },
+      { id: "idade", rotulo: "Idade", tipo: "numero", unidade: "anos" },
+      { id: "cr", rotulo: "Creatinina sérica", tipo: "numero", unidade: "mg/dL" },
+      { id: "ira", rotulo: "Lesão renal aguda ou função renal instável", tipo: "check" },
+      { id: "conduta", rotulo: "Incluir lembrete sobre meios de contraste", tipo: "check" }
+    ] }
+  ],
+  calculos: [
+    { id: "k", tipo: "regras", regras: [
+      { quando: { campo: "sexo", igual: "feminino" }, resultado: 0.7 }, { quando: { campo: "sexo", igual: "masculino" }, resultado: 0.9 }] },
+    { id: "a", tipo: "regras", regras: [
+      { quando: { campo: "sexo", igual: "feminino" }, resultado: -0.241 }, { quando: { campo: "sexo", igual: "masculino" }, resultado: -0.302 }] },
+    { id: "fs", tipo: "regras", regras: [
+      { quando: { campo: "sexo", igual: "feminino" }, resultado: 1.012 }, { quando: { campo: "sexo", igual: "masculino" }, resultado: 1 }] },
+    { id: "egfr", rotulo: "TFGe (mL/min/1,73 m²)", tipo: "formula", precisao: 0, entradas: ["cr", "idade", "k", "a", "fs"],
+      formula: "round(142 * pow(min(cr / k, 1), a) * pow(max(cr / k, 1), -1.2) * pow(0.9938, idade) * fs, 0)" },
+    { id: "cat", rotulo: "Categoria", tipo: "regras", regras: [
+      { quando: { campo: "egfr", minimo: 90 }, resultado: "G1" },
+      { quando: { campo: "egfr", minimo: 60 }, resultado: "G2" },
+      { quando: { campo: "egfr", minimo: 45 }, resultado: "G3a" },
+      { quando: { campo: "egfr", minimo: 30 }, resultado: "G3b" },
+      { quando: { campo: "egfr", minimo: 15 }, resultado: "G4" },
+      { quando: { campo: "egfr", minimo: 0 }, resultado: "G5" }
+    ] },
+    { id: "desc", tipo: "regras", regras: [
+      { quando: { campo: "cat", igual: "G1" }, resultado: "normal ou elevada" },
+      { quando: { campo: "cat", igual: "G2" }, resultado: "levemente reduzida" },
+      { quando: { campo: "cat", igual: "G3a" }, resultado: "leve a moderadamente reduzida" },
+      { quando: { campo: "cat", igual: "G3b" }, resultado: "moderada a acentuadamente reduzida" },
+      { quando: { campo: "cat", igual: "G4" }, resultado: "acentuadamente reduzida" },
+      { quando: { campo: "cat", igual: "G5" }, resultado: "compatível com falência renal" }
+    ] },
+    { id: "iod", tipo: "regras", regras: [
+      { quando: { algum: [{ campo: "ira", igual: true }, { campo: "egfr", menor: 30 }] },
+        resultado: "contraste iodado: risco aumentado de lesão renal aguda associada ao contraste; se o exame contrastado for necessário, está indicada profilaxia com hidratação venosa (exceto em diálise), sem contraindicar o exame quando ele for essencial" },
+      { quando: { campo: "egfr", menor: 45 },
+        resultado: "contraste iodado: risco baixo; profilaxia com hidratação venosa pode ser considerada individualmente em situações de alto risco" },
+      { quando: { campo: "egfr", minimo: 45 },
+        resultado: "contraste iodado: risco muito baixo, sem indicação de profilaxia pela função renal" }
+    ] },
+    { id: "gad", tipo: "regras", regras: [
+      { quando: { algum: [{ campo: "ira", igual: true }, { campo: "egfr", menor: 30 }] },
+        resultado: "gadolínio: usar agente do grupo II na menor dose diagnóstica e evitar agentes do grupo I (risco de fibrose sistêmica nefrogênica)" },
+      { quando: { campo: "egfr", minimo: 30 },
+        resultado: "gadolínio: sem restrição pela função renal com agentes do grupo II" }
+    ] }
+  ],
+  frases: [
+    { modelo: "Creatinina sérica de {{cr}} mg/dL, correspondendo a taxa de filtração glomerular estimada de {{egfr}} mL/min/1,73 m² (CKD-EPI 2021)." }
+  ],
+  conclusao: [
+    { modelo: "Taxa de filtração glomerular estimada {{desc}}: {{egfr}} mL/min/1,73 m² (categoria {{cat}})." },
+    { modelo: "Função renal instável ou lesão renal aguda informada: a TFG estimada pela creatinina pode superestimar a função real.", quando: { campo: "ira", igual: true } },
+    { modelo: "Lembrete (consensos ACR/NKF): {{iod}}; {{gad}}.", quando: { campo: "conduta", igual: true } }
+  ],
+  resumo: [
+    { titulo: "Fórmula (CKD-EPI 2021, sem raça)", itens: [
+      "TFGe = 142 × min(Cr/κ; 1)^α × max(Cr/κ; 1)^−1,200 × 0,9938^idade × 1,012 (se mulher).",
+      "Mulher: κ = 0,7 e α = −0,241. Homem: κ = 0,9 e α = −0,302.",
+      "Cr em mg/dL (padronizada por IDMS); idade em anos; resultado em mL/min/1,73 m².",
+      "A equação de 2021 retirou o coeficiente de raça da versão de 2009." ] },
+    { titulo: "Categorias (KDIGO)", tabela: { cabecalho: ["Categoria", "TFGe (mL/min/1,73 m²)", "Descrição"], linhas: [
+      ["G1", "90 ou mais", "Normal ou elevada"],
+      ["G2", "60–89", "Levemente reduzida"],
+      ["G3a", "45–59", "Leve a moderadamente reduzida"],
+      ["G3b", "30–44", "Moderada a acentuadamente reduzida"],
+      ["G4", "15–29", "Acentuadamente reduzida"],
+      ["G5", "Menor que 15", "Falência renal"] ] } },
+    { titulo: "Contraste iodado (consenso ACR/NKF 2020)", itens: [
+      "TFGe de 45 ou mais: risco de lesão renal aguda associada ao contraste muito baixo; sem profilaxia.",
+      "TFGe de 30 a 44: risco baixo; profilaxia individualizada em pacientes de alto risco.",
+      "TFGe menor que 30 (sem diálise) ou lesão renal aguda: maior risco; profilaxia com soro fisiológico venoso indicada se o contraste for necessário. Não negar exame essencial.",
+      "Diálise: não precisa de profilaxia nem de sessão extra apenas pelo contraste, salvo sobrecarga de volume.",
+      "Metformina: suspender por 48 h só em lesão renal aguda, TFGe menor que 30 ou cateterismo arterial com possível embolização renal." ] },
+    { titulo: "Gadolínio (consenso ACR/NKF 2021)", itens: [
+      "Agentes do grupo II (macrocíclicos de uso corrente): risco de fibrose sistêmica nefrogênica muito baixo ou inexistente; a dosagem de creatinina antes do exame é opcional.",
+      "Agentes do grupo I: contraindicados em TFGe menor que 30, diálise ou lesão renal aguda.",
+      "Em diálise, programar a sessão o mais cedo possível após o exame com gadolínio." ] },
+    { titulo: "Pegadinhas", itens: [
+      "Na lesão renal aguda a creatinina ainda não subiu: a TFGe superestima a função; trate como TFGe menor que 30.",
+      "Idosos frágeis, sarcopênicos ou amputados: a creatinina baixa superestima a TFG; considere cistatina C.",
+      "A TFGe vem indexada a 1,73 m²; para dose de fármacos em extremos de superfície corporal, o clínico pode desindexar." ] }
+  ],
+  referencias: [
+    "Inker LA, Eneanya ND, Coresh J, et al. New Creatinine- and Cystatin C-Based Equations to Estimate GFR without Race. N Engl J Med. 2021;385(19):1737-1749.",
+    "Davenport MS, Perazella MA, Yee J, et al. Use of Intravenous Iodinated Contrast Media in Patients with Kidney Disease: Consensus Statements from the American College of Radiology and the National Kidney Foundation. Radiology. 2020;294(3):660-668.",
+    "Weinreb JC, Rodby RA, Yee J, et al. Use of Intravenous Gadolinium-based Contrast Media in Patients with Kidney Disease: Consensus Statements from the American College of Radiology and the National Kidney Foundation. Radiology. 2021;298(1):28-35.",
+    "Kidney Disease: Improving Global Outcomes (KDIGO) CKD Work Group. KDIGO 2024 Clinical Practice Guideline for the Evaluation and Management of Chronic Kidney Disease. Kidney Int. 2024;105(4S):S117-S314."
+  ],
+  casos: [
+    { entrada: { sexo: "masculino", idade: 30, cr: 0.8 }, espera: { egfr: 122, cat: "G1" } },
+    { entrada: { sexo: "masculino", idade: 60, cr: 1.0 }, espera: { egfr: 86, cat: "G2" }, contem: "estimada de 86 mL/min/1,73 m² (CKD-EPI 2021)." },
+    { entrada: { sexo: "feminino", idade: 50, cr: 1.0, conduta: true }, espera: { egfr: 69, cat: "G2" }, contem: "risco muito baixo" },
+    { entrada: { sexo: "masculino", idade: 70, cr: 1.5 }, espera: { egfr: 50, cat: "G3a" } },
+    { entrada: { sexo: "feminino", idade: 70, cr: 1.6, conduta: true }, espera: { egfr: 34, cat: "G3b" }, contem: "pode ser considerada individualmente" },
+    { entrada: { sexo: "masculino", idade: 80, cr: 2.5, conduta: true }, espera: { egfr: 25, cat: "G4" }, contem: "grupo II na menor dose" },
+    { entrada: { sexo: "feminino", idade: 65, cr: 3.2 }, espera: { egfr: 15, cat: "G4" } },
+    { entrada: { sexo: "masculino", idade: 55, cr: 5.5 }, espera: { egfr: 11, cat: "G5" } },
+    { entrada: { sexo: "feminino", idade: 40, cr: 0.6, ira: true, conduta: true }, espera: { egfr: 116, cat: "G1" }, contem: "profilaxia com hidratação venosa" },
+    { entrada: { sexo: "feminino", idade: 70 }, espera: { egfr: "", cat: "" } }
+  ]
+});
+
+/* Calculadora própria: Fleischner 2017 (nódulo pulmonar incidental). Conteúdo escrito a partir da diretriz primária. */
+(globalThis.tutuCalcs ||= []).push({
+  id: "fleischner", titulo: "Fleischner 2017 — nódulo pulmonar incidental", aba: "Incidentalomas", grupo: "Tórax", modalidade: "TC",
+  palavras: "nodulo pulmonar pulmao incidental vidro fosco subsolido parte solida seguimento",
+  versao: "MacMahon H et al., Radiology 2017",
+  aviso: "Só para nódulo incidental em adulto ≥ 35 anos. Não usar em rastreamento (Lung-RADS), câncer conhecido, imunossupressão ou investigação de sintomas.",
+  secoes: [
+    { id: "n", titulo: "Nódulo", campos: [
+      { id: "tipo", rotulo: "Tipo", tipo: "select", opcoes: [
+        { valor: "sólido", rotulo: "Sólido" }, { valor: "em vidro fosco", rotulo: "Vidro fosco puro" },
+        { valor: "parcialmente sólido", rotulo: "Parcialmente sólido" }] },
+      { id: "numero", rotulo: "Número", tipo: "select", opcoes: [
+        { valor: "único", rotulo: "Único" }, { valor: "múltiplos", rotulo: "Múltiplos (usar o mais suspeito)" }] },
+      { id: "local", rotulo: "Localização", tipo: "select", opcoes: [
+        { valor: "", rotulo: "—" }, { valor: "no lobo superior direito", rotulo: "LSD" }, { valor: "no lobo médio", rotulo: "LM" },
+        { valor: "no lobo inferior direito", rotulo: "LID" }, { valor: "no lobo superior esquerdo", rotulo: "LSE" },
+        { valor: "na língula", rotulo: "Língula" }, { valor: "no lobo inferior esquerdo", rotulo: "LIE" }] },
+      { id: "maior", rotulo: "Maior eixo", tipo: "numero", unidade: "mm" },
+      { id: "menor", rotulo: "Eixo perpendicular", tipo: "numero", unidade: "mm" },
+      { id: "solido", rotulo: "Componente sólido", tipo: "numero", unidade: "mm", mostrarSe: { campo: "tipo", igual: "parcialmente sólido" } },
+      { id: "risco", rotulo: "Risco clínico", tipo: "select", mostrarSe: { campo: "tipo", igual: "sólido" }, opcoes: [
+        { valor: "baixo", rotulo: "Baixo" }, { valor: "alto", rotulo: "Alto (tabagismo, idade, lobo superior, espiculado…)" }] },
+      { id: "conduta", rotulo: "Incluir recomendação de conduta", tipo: "check" }
+    ] }
+  ],
+  calculos: [
+    { id: "media", tipo: "formula", formula: "round((maior + menor) / 2)", entradas: ["maior", "menor"], rotulo: "Média (mm)" },
+    { id: "cm", tipo: "formula", formula: "media / 10", entradas: ["media"], precisao: 1 },
+    { id: "rec", tipo: "regras", regras: [
+      { quando: { todos: [{ campo: "tipo", igual: "sólido" }, { campo: "numero", igual: "único" }, { campo: "media", maior: 8 }] },
+        resultado: "considerar TC em 3 meses, PET-CT ou amostragem tecidual" },
+      { quando: { todos: [{ campo: "tipo", igual: "sólido" }, { campo: "numero", igual: "múltiplos" }, { campo: "media", maior: 8 }] },
+        resultado: "TC em 3 a 6 meses e, se estável, considerar TC em 18 a 24 meses" },
+      { quando: { todos: [{ campo: "tipo", igual: "sólido" }, { campo: "numero", igual: "único" }, { campo: "media", minimo: 6 }] },
+        resultado: "TC em 6 a 12 meses e, se estável, TC em 18 a 24 meses" },
+      { quando: { todos: [{ campo: "tipo", igual: "sólido" }, { campo: "numero", igual: "múltiplos" }, { campo: "media", minimo: 6 }] },
+        resultado: "TC em 3 a 6 meses e, se estável, TC em 18 a 24 meses" },
+      { quando: { todos: [{ campo: "tipo", igual: "sólido" }, { campo: "risco", igual: "alto" }, { campo: "media", menor: 6 }] },
+        resultado: "TC opcional em 12 meses" },
+      { quando: { todos: [{ campo: "tipo", igual: "sólido" }, { campo: "media", menor: 6 }] },
+        resultado: "sem necessidade de seguimento de rotina" },
+      { quando: { todos: [{ campo: "tipo", igual: "em vidro fosco" }, { campo: "numero", igual: "único" }, { campo: "media", minimo: 6 }] },
+        resultado: "TC em 6 a 12 meses para confirmar persistência e, se persistente, TC a cada 2 anos até completar 5 anos" },
+      { quando: { todos: [{ campo: "tipo", igual: "parcialmente sólido" }, { campo: "numero", igual: "único" }, { campo: "solido", minimo: 6 }] },
+        resultado: "TC em 3 a 6 meses; se persistente com componente sólido ≥ 6 mm, lesão muito suspeita (considerar PET-CT ou amostragem tecidual)" },
+      { quando: { todos: [{ campo: "tipo", igual: "parcialmente sólido" }, { campo: "numero", igual: "único" }, { campo: "media", minimo: 6 }] },
+        resultado: "TC em 3 a 6 meses para confirmar persistência e, se inalterado com componente sólido < 6 mm, TC anual por 5 anos" },
+      { quando: { todos: [{ campo: "numero", igual: "único" }, { campo: "media", menor: 6 }] },
+        resultado: "sem necessidade de seguimento de rotina" },
+      { quando: { todos: [{ campo: "numero", igual: "múltiplos" }, { campo: "media", minimo: 6 }] },
+        resultado: "TC em 3 a 6 meses; conduta seguinte guiada pelo nódulo mais suspeito" },
+      { quando: { todos: [{ campo: "numero", igual: "múltiplos" }, { campo: "media", menor: 6 }] },
+        resultado: "TC em 3 a 6 meses e, se estável, considerar TC em 2 e 4 anos" }
+    ] }
+  ],
+  frases: [
+    { modelo: "Nódulo {{tipo}} {{local}}, medindo {{cm}} cm (média dos eixos)." },
+    { modelo: "Componente sólido de {{solido}} mm." }
+  ],
+  conclusao: [
+    { modelo: "Nódulo pulmonar {{tipo}} {{local}}." },
+    { modelo: "Recomendação (Fleischner 2017): {{rec}}.", quando: { campo: "conduta", igual: true } }
+  ],
+  resumo: [
+    { titulo: "Quando usar", itens: [
+      "Nódulo pulmonar achado incidentalmente em TC de adulto com 35 anos ou mais.",
+      "Fora do escopo: rastreamento de câncer de pulmão (usar Lung-RADS), paciente oncológico, imunossuprimido ou com sintomas que expliquem o nódulo." ] },
+    { titulo: "Como medir", itens: [
+      "Tamanho = média do maior eixo e do eixo perpendicular no mesmo plano (axial, sagital ou coronal), arredondada ao milímetro inteiro.",
+      "Nódulos < 3 mm: não usar média; descrever como micronódulos.",
+      "Parcialmente sólido: medir também o maior eixo do componente sólido (janela de pulmão)." ] },
+    { titulo: "Nódulo sólido — conduta", tabela: { cabecalho: ["Tamanho", "Único", "Múltiplos"], linhas: [
+      ["< 6 mm", "Baixo risco: nada. Alto risco: TC opcional em 12 meses", "Baixo risco: nada. Alto risco: TC opcional em 12 meses"],
+      ["6–8 mm", "TC em 6–12 meses; depois 18–24 meses (opcional no baixo risco)", "TC em 3–6 meses; depois 18–24 meses (opcional no baixo risco)"],
+      ["> 8 mm", "Considerar TC em 3 meses, PET-CT ou biópsia", "TC em 3–6 meses; depois considerar 18–24 meses"] ] } },
+    { titulo: "Nódulo subsólido — conduta", tabela: { cabecalho: ["Tipo", "< 6 mm", "≥ 6 mm"], linhas: [
+      ["Vidro fosco único", "Nada", "TC em 6–12 meses; se persistir, TC a cada 2 anos até 5 anos"],
+      ["Parcialmente sólido único", "Nada", "TC em 3–6 meses; se inalterado e sólido < 6 mm, TC anual por 5 anos; sólido ≥ 6 mm é muito suspeito"],
+      ["Subsólidos múltiplos", "TC em 3–6 meses; se estável, considerar 2 e 4 anos", "TC em 3–6 meses; conduta pelo nódulo mais suspeito"] ] } },
+    { titulo: "Pegadinhas", itens: [
+      "Alto risco não é só tabagismo: idade avançada, contorno espiculado, lobo superior, enfisema, fibrose e história familiar pesam.",
+      "Nódulo sólido estável por 2 anos é considerado benigno; subsólido exige 5 anos, porque o adenocarcinoma in situ cresce devagar.",
+      "Nódulo perifissural/subpleural típico (linfonodo intrapulmonar) < 10 mm não precisa de seguimento, mesmo em alto risco.",
+      "Calcificação benigna (central, difusa, laminada, em pipoca) ou gordura (hamartoma) dispensa seguimento." ] }
+  ],
+  referencias: [
+    "MacMahon H, Naidich DP, Goo JM, et al. Guidelines for Management of Incidental Pulmonary Nodules Detected on CT Images: From the Fleischner Society 2017. Radiology. 2017;284(1):228-243.",
+    "Bankier AA, MacMahon H, Goo JM, et al. Recommendations for Measuring Pulmonary Nodules at CT: A Statement from the Fleischner Society. Radiology. 2017;285(2):584-600."
+  ],
+  casos: [
+    { entrada: { tipo: "sólido", numero: "único", maior: 5, menor: 4, risco: "baixo" }, espera: { media: 5, rec: "sem necessidade de seguimento de rotina" } },
+    { entrada: { tipo: "sólido", numero: "único", maior: 5, menor: 4, risco: "alto" }, espera: { rec: "TC opcional em 12 meses" } },
+    { entrada: { tipo: "sólido", numero: "único", maior: 8, menor: 7, risco: "baixo" }, espera: { media: 8, rec: "TC em 6 a 12 meses e, se estável, TC em 18 a 24 meses" } },
+    { entrada: { tipo: "sólido", numero: "único", maior: 12, menor: 9, risco: "baixo" }, espera: { rec: "considerar TC em 3 meses, PET-CT ou amostragem tecidual" } },
+    { entrada: { tipo: "em vidro fosco", numero: "único", maior: 10, menor: 8 }, espera: { rec: "TC em 6 a 12 meses para confirmar persistência e, se persistente, TC a cada 2 anos até completar 5 anos" } },
+    { entrada: { tipo: "parcialmente sólido", numero: "único", maior: 14, menor: 10, solido: 7, conduta: true }, espera: {}, contem: "muito suspeita" },
+    { entrada: { tipo: "parcialmente sólido", numero: "múltiplos", maior: 4, menor: 4 }, espera: { rec: "TC em 3 a 6 meses e, se estável, considerar TC em 2 e 4 anos" } }
+  ]
+});
+
+/* Calculadora própria: estadiamento da hemorragia intraparenquimatosa na RM (T1 × T2). Conteúdo escrito a partir das publicações primárias. */
+(globalThis.tutuCalcs ||= []).push({
+  id: "hemorragia-rm", titulo: "Hemorragia intracraniana na RM — idade do sangue", aba: "Plantão", grupo: "Neuro", modalidade: "RM",
+  palavras: "hematoma hemorragia avc hemorragico idade sangue fase hiperaguda aguda subaguda cronica oxiemoglobina desoxiemoglobina metemoglobina hemossiderina t1 t2 swi gre blooming plantao",
+  versao: "Gomori JM et al., Radiology 1985; Bradley WG, Radiology 1993",
+  aviso: "Estimativa aproximada para hematoma intraparenquimatoso em RM de 1,5–3 T. Não se aplica bem a hemorragia subaracnoide, hematomas extra-axiais (evoluem mais devagar), sangramento intratumoral ou ressangramento (sinais misturados). As fases se sobrepõem: descreva como compatível, nunca como data exata.",
+  secoes: [
+    { id: "h", titulo: "Hematoma", campos: [
+      { id: "local", rotulo: "Localização (ex.: no lobo frontal direito)", tipo: "texto" },
+      { id: "maior", rotulo: "Maior eixo", tipo: "numero", unidade: "cm", precisao: 1 },
+      { id: "menor", rotulo: "Eixo perpendicular", tipo: "numero", unidade: "cm", precisao: 1 }
+    ] },
+    { id: "s", titulo: "Sinal (centro do hematoma, em relação à substância branca)", campos: [
+      { id: "t1", rotulo: "T1", tipo: "select", opcoes: [
+        { valor: "", rotulo: "—" }, { valor: "isointenso a hipointenso", rotulo: "Iso/hipo" }, { valor: "hiperintenso", rotulo: "Hiper" }] },
+      { id: "t2", rotulo: "T2 / FLAIR", tipo: "select", opcoes: [
+        { valor: "", rotulo: "—" }, { valor: "hiperintenso", rotulo: "Hiper" }, { valor: "hipointenso", rotulo: "Hipo" }] },
+      { id: "halo", rotulo: "Halo periférico completo de hipossinal em T2 (hemossiderina) / cavidade retraída", tipo: "check" },
+      { id: "gre", rotulo: "T2*/SWI", tipo: "select", opcoes: [
+        { valor: "", rotulo: "—" },
+        { valor: "acentuado hipossinal por suscetibilidade magnética (blooming)", rotulo: "Blooming" },
+        { valor: "apenas halo periférico de hipossinal", rotulo: "Só halo periférico" }] },
+      { id: "edema", rotulo: "Edema perilesional", tipo: "select", opcoes: [
+        { valor: "", rotulo: "—" }, { valor: "presente", rotulo: "Presente" }, { valor: "ausente", rotulo: "Ausente" }] },
+      { id: "atipico", rotulo: "Sinais de lesão subjacente (realce nodular, edema desproporcional, evolução fora de fase)", tipo: "check" },
+      { id: "conduta", rotulo: "Incluir recomendação de conduta", tipo: "check" }
+    ] }
+  ],
+  calculos: [
+    { id: "fase", rotulo: "Fase", tipo: "regras", regras: [
+      { quando: { todos: [{ campo: "halo", igual: true }, { campo: "t1", igual: "hiperintenso" }] }, resultado: "subaguda tardia em transição para crônica" },
+      { quando: { campo: "halo", igual: true }, resultado: "crônica" },
+      { quando: { todos: [{ campo: "t1", igual: "hiperintenso" }, { campo: "t2", igual: "hipointenso" }] }, resultado: "subaguda precoce" },
+      { quando: { todos: [{ campo: "t1", igual: "hiperintenso" }, { campo: "t2", igual: "hiperintenso" }] }, resultado: "subaguda tardia" },
+      { quando: { todos: [{ campo: "t1", igual: "isointenso a hipointenso" }, { campo: "t2", igual: "hipointenso" }] }, resultado: "aguda" },
+      { quando: { todos: [{ campo: "t1", igual: "isointenso a hipointenso" }, { campo: "t2", igual: "hiperintenso" }] }, resultado: "hiperaguda" }
+    ] },
+    { id: "tempo", tipo: "regras", regras: [
+      { quando: { campo: "fase", igual: "hiperaguda" }, resultado: "menos de 24 horas" },
+      { quando: { campo: "fase", igual: "aguda" }, resultado: "cerca de 1 a 3 dias" },
+      { quando: { campo: "fase", igual: "subaguda precoce" }, resultado: "cerca de 3 a 7 dias" },
+      { quando: { campo: "fase", igual: "subaguda tardia" }, resultado: "cerca de 1 a 4 semanas" },
+      { quando: { campo: "fase", igual: "subaguda tardia em transição para crônica" }, resultado: "algumas semanas" },
+      { quando: { campo: "fase", igual: "crônica" }, resultado: "mais de 2 a 4 semanas, podendo persistir por anos" }
+    ] },
+    { id: "produto", tipo: "regras", regras: [
+      { quando: { campo: "fase", igual: "hiperaguda" }, resultado: "oxi-hemoglobina intracelular" },
+      { quando: { campo: "fase", igual: "aguda" }, resultado: "desoxi-hemoglobina intracelular" },
+      { quando: { campo: "fase", igual: "subaguda precoce" }, resultado: "meta-hemoglobina intracelular" },
+      { quando: { campo: "fase", igual: "subaguda tardia" }, resultado: "meta-hemoglobina extracelular" },
+      { quando: { campo: "fase", igual: "subaguda tardia em transição para crônica" }, resultado: "meta-hemoglobina extracelular no centro e hemossiderina na periferia" },
+      { quando: { campo: "fase", igual: "crônica" }, resultado: "hemossiderina e ferritina" }
+    ] }
+  ],
+  frases: [
+    { modelo: "Hematoma intraparenquimatoso {{local}}, {{t1}} em T1 e {{t2}} em T2 no seu centro." },
+    { modelo: "Hematoma intraparenquimatoso [<>], {{t1}} em T1 e {{t2}} em T2 no seu centro.", quando: { nao: { campo: "local", preenchido: true } } },
+    { modelo: "Mede cerca de {{maior}} x {{menor}} cm nos maiores eixos." },
+    { modelo: "Halo periférico de hipossinal em T2, compatível com depósito de hemossiderina.", quando: { campo: "halo", igual: true } },
+    { modelo: "Nas sequências sensíveis à suscetibilidade magnética (T2*/SWI), apresenta {{gre}}." },
+    { modelo: "Edema vasogênico perilesional associado.", quando: { campo: "edema", igual: "presente" } },
+    { modelo: "Sem edema perilesional significativo.", quando: { campo: "edema", igual: "ausente" } },
+    { modelo: "Há aspectos atípicos para hematoma simples, que podem indicar lesão subjacente.", quando: { campo: "atipico", igual: true } }
+  ],
+  conclusao: [
+    { modelo: "Hematoma intraparenquimatoso com padrão de sinal compatível com a fase {{fase}}, com tempo de evolução estimado em {{tempo}} (predomínio de {{produto}})." },
+    { modelo: "Recomenda-se RM com contraste e estudo angiográfico para pesquisa de lesão subjacente, com controle após a reabsorção do hematoma, se clinicamente indicado.",
+      quando: { todos: [{ campo: "conduta", igual: true }, { campo: "atipico", igual: true }] } },
+    { modelo: "Considerar investigação etiológica com estudo angiográfico (angio-TC ou angio-RM), conforme a idade, a localização e o contexto clínico.",
+      quando: { todos: [{ campo: "conduta", igual: true }, { campo: "atipico", igual: false }] } }
+  ],
+  resumo: [
+    { titulo: "Como usar", itens: [
+      "Avalie o CENTRO do hematoma em T1 e em T2, comparando com a substância branca normal.",
+      "A metemoglobina aparece primeiro na periferia: na fase subaguda precoce o hipersinal em T1 começa como um anel e avança para o centro.",
+      "Use T2*/SWI para confirmar que é sangue (blooming), não para datar: o hipossinal está presente em praticamente todas as fases, exceto o centro da hiperaguda e da subaguda tardia." ] },
+    { titulo: "Evolução do hematoma intraparenquimatoso", tabela: { cabecalho: ["Fase", "Tempo aproximado", "Produto da hemoglobina", "T1", "T2"], linhas: [
+      ["Hiperaguda", "< 24 h", "Oxi-hemoglobina intracelular", "Iso a hipo", "Hiper"],
+      ["Aguda", "1–3 dias", "Desoxi-hemoglobina intracelular", "Iso a hipo", "Hipo"],
+      ["Subaguda precoce", "3–7 dias", "Meta-hemoglobina intracelular", "Hiper", "Hipo"],
+      ["Subaguda tardia", "1–4 semanas", "Meta-hemoglobina extracelular (lise das hemácias)", "Hiper", "Hiper"],
+      ["Crônica", "> 2–4 semanas a anos", "Hemossiderina e ferritina (macrófagos)", "Hipo (halo); centro pode seguir hiper", "Hipo (halo); centro hiper se houver cavidade com líquido"] ] } },
+    { titulo: "Mnemônico das sequências", itens: [
+      "T1: \"iso, iso, hiper, hiper, hipo\" (hiperaguda → crônica).",
+      "T2: \"hiper, hipo, hipo, hiper, hipo\".",
+      "O que muda o T2 é a compartimentalização: desoxi e meta intracelulares (dentro da hemácia) encurtam T2; quando a hemácia lisa, a meta fica extracelular e o T2 volta a ser hiper." ] },
+    { titulo: "Pegadinhas de plantão", itens: [
+      "Hiperaguda pode ter fina borda de hipossinal em T2*/SWI desde as primeiras horas (desoxi na periferia): não confundir com fase aguda.",
+      "Em DWI, hematoma agudo e subagudo precoce pode ter restrição aparente por efeito de suscetibilidade; avalie com o mapa ADC e com T2*.",
+      "O hipossinal em T2 da fase aguda é mais acentuado em 3 T e menos evidente em campos baixos.",
+      "Hematócrito baixo (anemia), anticoagulação e coagulopatia atrasam ou alteram a evolução esperada.",
+      "Ressangramento produz níveis e camadas de fases diferentes; data-se cada componente separadamente.",
+      "Hemorragia intratumoral: evolução atrasada e heterogênea, halo de hemossiderina incompleto ou ausente, edema persistente desproporcional e realce de componente sólido.",
+      "Hemorragia subaracnoide aguda aparece como hipersinal em FLAIR nos sulcos (diagnósticos diferenciais: oxigênio suplementar, contraste prévio, meningite, artefato de pulsação).",
+      "Hematomas subdurais e epidurais evoluem mais devagar (maior oxigenação) e podem ficar em fase subaguda por semanas.",
+      "Para detectar hemorragia aguda a RM com T2*/SWI é tão sensível quanto a TC; para a hemorragia crônica, é superior." ] }
+  ],
+  referencias: [
+    "Gomori JM, Grossman RI, Goldberg HI, Zimmerman RA, Bilaniuk LT. Intracranial hematomas: imaging by high-field MR. Radiology. 1985;157(1):87-93.",
+    "Bradley WG Jr. MR appearance of hemorrhage in the brain. Radiology. 1993;189(1):15-26.",
+    "Kidwell CS, Chalela JA, Saver JL, et al. Comparison of MRI and CT for detection of acute intracerebral hemorrhage. JAMA. 2004;292(15):1823-1830.",
+    "Greenberg SM, Ziai WC, Cordonnier C, et al. 2022 Guideline for the Management of Patients With Spontaneous Intracerebral Hemorrhage: A Guideline From the American Heart Association/American Stroke Association. Stroke. 2022;53(7):e282-e361."
+  ],
+  casos: [
+    { entrada: { t1: "isointenso a hipointenso", t2: "hiperintenso" }, espera: { fase: "hiperaguda", tempo: "menos de 24 horas" } },
+    { entrada: { t1: "isointenso a hipointenso", t2: "hipointenso", local: "no tálamo esquerdo", maior: 3.2, menor: 2.1 }, espera: { fase: "aguda", produto: "desoxi-hemoglobina intracelular" }, contem: "Mede cerca de 3,2 x 2,1 cm" },
+    { entrada: { t1: "hiperintenso", t2: "hipointenso" }, espera: { fase: "subaguda precoce" }, contem: "[<>]" },
+    { entrada: { t1: "hiperintenso", t2: "hiperintenso", edema: "ausente" }, espera: { fase: "subaguda tardia", produto: "meta-hemoglobina extracelular" }, contem: "Sem edema perilesional significativo." },
+    { entrada: { t1: "isointenso a hipointenso", t2: "hipointenso", halo: true }, espera: { fase: "crônica" } },
+    { entrada: { t1: "hiperintenso", t2: "hiperintenso", halo: true, atipico: true, conduta: true }, espera: { fase: "subaguda tardia em transição para crônica" }, contem: "pesquisa de lesão subjacente" },
+    { entrada: { t1: "hiperintenso", t2: "hiperintenso", conduta: true }, espera: {}, contem: "investigação etiológica", naoContem: "lesão subjacente" }
+  ]
+});
+
+/* Calculadora própria: massa anexial incidental em TC/RM (ACR 2020). Conteúdo escrito a partir da diretriz primária. */
+(globalThis.tutuCalcs ||= []).push({
+  id: "inc-anexo", titulo: "Massa anexial incidental em TC/RM — ACR 2020", aba: "Incidentalomas", grupo: "Pelve", modalidade: "TC/RM",
+  palavras: "anexo anexial ovario ovariano cisto simples hemorragico endometrioma dermoide teratoma hidrossalpinge paraovariano incidental menopausa",
+  versao: "Patel MD et al., JACR 2020",
+  aviso: "Para massa anexial > 1 cm achada incidentalmente em TC/RM de mulher após a menarca. Não usar se a lesão estiver estável há ≥ 2 anos, em alto risco genético para câncer de ovário, se houver sintomas atribuíveis à massa ou na avaliação dirigida de massa pélvica (usar O-RADS).",
+  secoes: [
+    { id: "p", titulo: "Paciente", campos: [
+      { id: "meno", rotulo: "Status menopausal", tipo: "select", opcoes: [
+        { valor: "", rotulo: "—" },
+        { valor: "pré-menopausa", rotulo: "Pré-menopausa (ou < 50 anos se desconhecido)" },
+        { valor: "pós-menopausa", rotulo: "Pós-menopausa (ou ≥ 50 anos se desconhecido)" }] }
+    ] },
+    { id: "m", titulo: "Massa", campos: [
+      { id: "lado", rotulo: "Localização", tipo: "select", opcoes: [
+        { valor: "", rotulo: "—" }, { valor: "no ovário direito", rotulo: "Ovário D" }, { valor: "no ovário esquerdo", rotulo: "Ovário E" },
+        { valor: "na região anexial direita", rotulo: "Anexo D" }, { valor: "na região anexial esquerda", rotulo: "Anexo E" }] },
+      { id: "tam", rotulo: "Maior eixo", tipo: "numero", unidade: "cm", precisao: 1 },
+      { id: "tipo", rotulo: "Aspecto", tipo: "select", opcoes: [
+        { valor: "", rotulo: "—" },
+        { valor: "cisto de aspecto simples", rotulo: "Cisto de aspecto simples" },
+        { valor: "cisto hemorrágico", rotulo: "Cisto hemorrágico" },
+        { valor: "endometrioma", rotulo: "Endometrioma" },
+        { valor: "teratoma maduro (cisto dermoide)", rotulo: "Dermoide" },
+        { valor: "cisto paraovariano", rotulo: "Paraovariano" },
+        { valor: "cisto de inclusão peritoneal", rotulo: "Inclusão peritoneal" },
+        { valor: "hidrossalpinge simples", rotulo: "Hidrossalpinge" },
+        { valor: "fibroma ovariano", rotulo: "Fibroma ovariano" },
+        { valor: "indeterminada", rotulo: "Indeterminada (não simples, sem diagnóstico específico)" },
+        { valor: "suspeita", rotulo: "Suspeita de malignidade" }] },
+      { id: "limit", rotulo: "Avaliação limitada (TC/RM não caracteriza bem)", tipo: "check", mostrarSe: { campo: "tipo", igual: "cisto de aspecto simples" } },
+      { id: "rmcomp", rotulo: "Totalmente caracterizado em RM (T2 + T1 pré/pós, 2 planos)", tipo: "check", mostrarSe: { campo: "tipo", igual: "cisto de aspecto simples" } },
+      { id: "conduta", rotulo: "Incluir recomendação de conduta", tipo: "check" }
+    ] }
+  ],
+  calculos: [
+    { id: "rec", tipo: "regras", regras: [
+      { quando: { campo: "tipo", igual: "suspeita" }, resultado: "US ou RM para caracterização, prontamente (não como seguimento), com avaliação ginecológica" },
+      { quando: { campo: "tipo", igual: "indeterminada" }, resultado: "US para caracterização (RM com contraste em casos selecionados, como massas grandes)" },
+      { quando: { campo: "tipo", em: ["endometrioma", "teratoma maduro (cisto dermoide)"] }, resultado: "conduta ginecológica; pode necessitar de exames de imagem periódicos" },
+      { quando: { campo: "tipo", em: ["cisto paraovariano", "cisto de inclusão peritoneal", "hidrossalpinge simples", "fibroma ovariano"] },
+        resultado: "sem necessidade de exame de imagem adicional; conduta clínica" },
+      { quando: { todos: [{ campo: "tipo", igual: "cisto hemorrágico" }, { campo: "meno", igual: "pós-menopausa" }] }, resultado: "US ou RM para caracterização" },
+      { quando: { todos: [{ campo: "tipo", igual: "cisto hemorrágico" }, { campo: "meno", igual: "pré-menopausa" }, { campo: "tam", maior: 5 }] },
+        resultado: "US em 6 a 12 semanas para confirmar a resolução" },
+      { quando: { todos: [{ campo: "tipo", igual: "cisto hemorrágico" }, { campo: "meno", igual: "pré-menopausa" }] }, resultado: "sem necessidade de exame de imagem adicional" },
+      { quando: { todos: [{ campo: "tipo", igual: "cisto de aspecto simples" }, { campo: "tam", minimo: 10 }] },
+        resultado: "US ou RM com contraste para caracterização (massas ≥ 10 cm raramente são fisiológicas ou assintomáticas)" },
+      { quando: { todos: [{ campo: "tipo", igual: "cisto de aspecto simples" }, { campo: "meno", igual: "pré-menopausa" }, { campo: "tam", maximo: 5 }] },
+        resultado: "sem necessidade de seguimento" },
+      { quando: { todos: [{ campo: "tipo", igual: "cisto de aspecto simples" }, { campo: "meno", igual: "pré-menopausa" }, { campo: "rmcomp", igual: true }, { campo: "tam", maximo: 7 }] },
+        resultado: "sem necessidade de seguimento (cisto totalmente caracterizado na RM)" },
+      { quando: { todos: [{ campo: "tipo", igual: "cisto de aspecto simples" }, { campo: "meno", igual: "pós-menopausa" }, { campo: "tam", maximo: 3 }] },
+        resultado: "sem necessidade de seguimento" },
+      { quando: { todos: [{ campo: "tipo", igual: "cisto de aspecto simples" }, { campo: "meno", igual: "pós-menopausa" }, { campo: "rmcomp", igual: true }, { campo: "tam", maximo: 5 }] },
+        resultado: "sem necessidade de seguimento (cisto totalmente caracterizado na RM)" },
+      { quando: { todos: [{ campo: "tipo", igual: "cisto de aspecto simples" }, { campo: "meno", preenchido: true }, { campo: "limit", igual: true }] },
+        resultado: "US para caracterização, prontamente" },
+      { quando: { todos: [{ campo: "tipo", igual: "cisto de aspecto simples" }, { campo: "meno", preenchido: true }] },
+        resultado: "US de seguimento em 6 a 12 meses para avaliar crescimento ou involução" }
+    ] }
+  ],
+  frases: [
+    { modelo: "Formação cística {{lado}}, medindo {{tam}} cm, de paredes finas e regulares, com conteúdo líquido homogêneo, sem septos, componente sólido ou realce.", quando: { campo: "tipo", igual: "cisto de aspecto simples" } },
+    { modelo: "Formação cística anexial medindo {{tam}} cm, de paredes finas e regulares, com conteúdo líquido homogêneo, sem septos, componente sólido ou realce.",
+      quando: { todos: [{ campo: "tipo", igual: "cisto de aspecto simples" }, { nao: { campo: "lado", preenchido: true } }] } },
+    { modelo: "A avaliação é limitada pela técnica do exame.", quando: { campo: "limit", igual: true } },
+    { modelo: "Lesão {{lado}}, medindo {{tam}} cm, com características de {{tipo}}.",
+      quando: { campo: "tipo", em: ["cisto hemorrágico", "endometrioma", "teratoma maduro (cisto dermoide)", "cisto paraovariano", "cisto de inclusão peritoneal", "hidrossalpinge simples", "fibroma ovariano"] } },
+    { modelo: "Lesão anexial {{lado}}, medindo {{tam}} cm, sem características de cisto simples ou de diagnóstico específico.", quando: { campo: "tipo", igual: "indeterminada" } },
+    { modelo: "Lesão anexial {{lado}}, medindo {{tam}} cm, com características suspeitas: [<>].", quando: { campo: "tipo", igual: "suspeita" } },
+    { modelo: "Lesão anexial medindo {{tam}} cm, com características de {{tipo}}.",
+      quando: { todos: [{ nao: { campo: "lado", preenchido: true } }, { campo: "tipo", em: ["cisto hemorrágico", "endometrioma", "teratoma maduro (cisto dermoide)", "cisto paraovariano", "cisto de inclusão peritoneal", "hidrossalpinge simples", "fibroma ovariano"] }] } },
+    { modelo: "Lesão anexial medindo {{tam}} cm, sem características de cisto simples ou de diagnóstico específico.", quando: { todos: [{ nao: { campo: "lado", preenchido: true } }, { campo: "tipo", igual: "indeterminada" }] } },
+    { modelo: "Lesão anexial medindo {{tam}} cm, com características suspeitas: [<>].", quando: { todos: [{ nao: { campo: "lado", preenchido: true } }, { campo: "tipo", igual: "suspeita" }] } }
+  ],
+  conclusao: [
+    { modelo: "Cisto anexial de aspecto simples, medindo {{tam}} cm.", quando: { campo: "tipo", igual: "cisto de aspecto simples" } },
+    { modelo: "Lesão anexial com características de {{tipo}}.",
+      quando: { campo: "tipo", em: ["cisto hemorrágico", "endometrioma", "teratoma maduro (cisto dermoide)", "cisto paraovariano", "cisto de inclusão peritoneal", "hidrossalpinge simples", "fibroma ovariano"] } },
+    { modelo: "Lesão anexial indeterminada.", quando: { campo: "tipo", igual: "indeterminada" } },
+    { modelo: "Lesão anexial suspeita para neoplasia.", quando: { campo: "tipo", igual: "suspeita" } },
+    { modelo: "Recomendação (ACR 2020, {{meno}}): {{rec}}.", quando: { campo: "conduta", igual: true } }
+  ],
+  resumo: [
+    { titulo: "Quando usar", itens: [
+      "Massa anexial > 1 cm achada incidentalmente em TC ou RM de mulher após a menarca.",
+      "Fora do escopo: lesão inalterada há ≥ 2 anos, alto risco genético, sintomas atribuíveis à massa (imagem imediata) e avaliação dirigida de massa anexial (O-RADS US/RM).",
+      "Status menopausal desconhecido: usar 50 anos como corte (< 50 pré, ≥ 50 pós)." ] },
+    { titulo: "Cisto de aspecto simples", itens: [
+      "Redondo ou oval, atenuação líquida (cerca de 10–20 UH, medir em vários pontos) ou sinal líquido na RM (T2 alto, T1 baixo, sem realce), sem componente sólido, parede lisa e fina ou imperceptível.",
+      "“Totalmente caracterizado na RM” exige T2, T1 pré e pós-contraste e cobertura completa da massa em pelo menos dois planos." ] },
+    { titulo: "Cisto simples — conduta", tabela: { cabecalho: ["Status", "Sem seguimento", "Acima do limiar"], linhas: [
+      ["Pré-menopausa", "≤ 5 cm (≤ 7 cm se totalmente caracterizado na RM)", "US em 6–12 meses; se avaliação limitada, US prontamente"],
+      ["Pós-menopausa", "≤ 3 cm (≤ 5 cm se totalmente caracterizado na RM)", "US em 6–12 meses; se avaliação limitada, US prontamente"] ] } },
+    { titulo: "Achados característicos", tabela: { cabecalho: ["Achado", "Conduta"], linhas: [
+      ["Cisto hemorrágico", "Pré: ≤ 5 cm nada; > 5 cm US em 6–12 semanas. Pós: US ou RM para caracterizar"],
+      ["Paraovariano, inclusão peritoneal, hidrossalpinge simples, fibroma, leiomioma", "Em geral sem imagem adicional; conduta clínica"],
+      ["Endometrioma, dermoide", "Conduta ginecológica; pode precisar de imagem periódica"],
+      ["Indeterminada", "US costuma ser o primeiro exame; RM com contraste em casos selecionados"],
+      ["Suspeita de malignidade", "US ou RM para caracterizar, prontamente"] ] } },
+    { titulo: "Pegadinhas", itens: [
+      "“Caracterizar” significa exame logo; “seguimento” significa exame tardio (6–12 meses) para ver crescimento ou involução.",
+      "No laudo: aspecto da massa, maior diâmetro, limitações técnicas e status menopausal conhecido ou presumido.",
+      "Massa ≥ 10 cm raramente é fisiológica ou assintomática: RM com contraste pode ser melhor que US.",
+      "Cisto hemorrágico em pós-menopausa é inesperado: caracterizar." ] }
+  ],
+  referencias: [
+    "Patel MD, Ascher SM, Horrow MM, et al. Management of Incidental Adnexal Findings on CT and MRI: A White Paper of the ACR Incidental Findings Committee. J Am Coll Radiol. 2020;17(2):248-254."
+  ],
+  casos: [
+    { entrada: { meno: "pré-menopausa", tipo: "cisto de aspecto simples", tam: 5, lado: "no ovário direito" }, espera: { rec: "sem necessidade de seguimento" }, contem: "Formação cística no ovário direito, medindo 5 cm" },
+    { entrada: { meno: "pré-menopausa", tipo: "cisto de aspecto simples", tam: 6 }, espera: { rec: "US de seguimento em 6 a 12 meses para avaliar crescimento ou involução" } },
+    { entrada: { meno: "pré-menopausa", tipo: "cisto de aspecto simples", tam: 6.5, rmcomp: true }, espera: { rec: "sem necessidade de seguimento (cisto totalmente caracterizado na RM)" } },
+    { entrada: { meno: "pós-menopausa", tipo: "cisto de aspecto simples", tam: 3 }, espera: { rec: "sem necessidade de seguimento" } },
+    { entrada: { meno: "pós-menopausa", tipo: "cisto de aspecto simples", tam: 3.5, limit: true, conduta: true }, espera: { rec: "US para caracterização, prontamente" }, contem: "Recomendação (ACR 2020, pós-menopausa): US para caracterização, prontamente." },
+    { entrada: { meno: "pós-menopausa", tipo: "cisto de aspecto simples", tam: 4 }, contem: "Formação cística anexial medindo 4 cm", espera: { rec: "US de seguimento em 6 a 12 meses para avaliar crescimento ou involução" } },
+    { entrada: { meno: "pré-menopausa", tipo: "cisto hemorrágico", tam: 6 }, espera: { rec: "US em 6 a 12 semanas para confirmar a resolução" } },
+    { entrada: { meno: "pós-menopausa", tipo: "cisto hemorrágico", tam: 3 }, espera: { rec: "US ou RM para caracterização" } },
+    { entrada: { meno: "pré-menopausa", tipo: "teratoma maduro (cisto dermoide)", tam: 4, lado: "no ovário esquerdo" }, espera: { rec: "conduta ginecológica; pode necessitar de exames de imagem periódicos" }, contem: "características de teratoma maduro (cisto dermoide)." },
+    { entrada: { meno: "pós-menopausa", tipo: "hidrossalpinge simples", tam: 5 }, espera: { rec: "sem necessidade de exame de imagem adicional; conduta clínica" } },
+    { entrada: { meno: "pré-menopausa", tipo: "indeterminada", tam: 4 }, espera: { rec: "US para caracterização (RM com contraste em casos selecionados, como massas grandes)" } }
+  ]
+});
+
+/* Calculadora própria: lesão esplênica incidental em TC/RM (ACR 2013). Conteúdo escrito a partir da diretriz primária. */
+(globalThis.tutuCalcs ||= []).push({
+  id: "inc-baco", titulo: "Lesão esplênica incidental em TC — ACR 2013", aba: "Incidentalomas", grupo: "Abdome", modalidade: "TC/RM",
+  palavras: "baco esplenico esplenica lesao nodulo cisto hemangioma hamartoma linfangioma incidental incidentaloma",
+  versao: "Heller MT et al., JACR 2013",
+  aviso: "Para lesão esplênica achada incidentalmente em adulto assintomático. Não usar em lesão encontrada no estadiamento de câncer conhecido (conduta oncológica), paciente sintomático (febre, perda de peso, dor) ou trauma.",
+  secoes: [
+    { id: "p", titulo: "Paciente", campos: [
+      { id: "onco", rotulo: "Câncer conhecido (com potencial de metástase)", tipo: "check" },
+      { id: "prev", rotulo: "Exame prévio", tipo: "select", opcoes: [
+        { valor: "", rotulo: "Sem exame prévio" },
+        { valor: "estável há pelo menos 1 ano", rotulo: "Estável ≥ 1 ano" },
+        { valor: "nova ou com crescimento em relação ao exame prévio", rotulo: "Nova / cresceu" }] }
+    ] },
+    { id: "l", titulo: "Lesão", campos: [
+      { id: "num", rotulo: "Número", tipo: "select", opcoes: [
+        { valor: "única", rotulo: "Única" }, { valor: "múltiplas", rotulo: "Múltiplas (usar a maior)" }] },
+      { id: "tam", rotulo: "Maior eixo", tipo: "numero", unidade: "cm", precisao: 1 },
+      { id: "uh", rotulo: "Atenuação (portal)", tipo: "numero", unidade: "UH" },
+      { id: "carac", rotulo: "Características", tipo: "select", opcoes: [
+        { valor: "", rotulo: "—" },
+        { valor: "benigna", rotulo: "Benignas (homogênea, ≤ 20 UH, sem realce, margens lisas)" },
+        { valor: "indeterminada", rotulo: "Indeterminadas (> 20 UH, realce, heterogênea, margens lisas)" },
+        { valor: "suspeita", rotulo: "Suspeitas (margens irregulares, necrose, invasão)" }] },
+      { id: "dx", rotulo: "Diagnóstico provável", tipo: "select", mostrarSe: { campo: "carac", igual: "benigna" }, opcoes: [
+        { valor: "", rotulo: "—" }, { valor: "cisto", rotulo: "Cisto" }, { valor: "hemangioma", rotulo: "Hemangioma" },
+        { valor: "hamartoma", rotulo: "Hamartoma" }, { valor: "linfangioma", rotulo: "Linfangioma" }] },
+      { id: "susp", rotulo: "Achados suspeitos", tipo: "multi", mostrarSe: { campo: "carac", igual: "suspeita" }, opcoes: [
+        { valor: "margens irregulares", rotulo: "Margens irregulares" }, { valor: "áreas de necrose", rotulo: "Necrose" },
+        { valor: "invasão do parênquima ou vascular", rotulo: "Invasão" }, { valor: "esplenomegalia acentuada", rotulo: "Esplenomegalia acentuada" }] },
+      { id: "conduta", rotulo: "Incluir recomendação de conduta", tipo: "check" }
+    ] }
+  ],
+  calculos: [
+    { id: "rec", tipo: "regras", regras: [
+      { quando: { campo: "carac", igual: "benigna" }, resultado: "sem necessidade de investigação adicional" },
+      { quando: { campo: "prev", igual: "estável há pelo menos 1 ano" }, resultado: "sem necessidade de investigação adicional (estável há pelo menos 1 ano)" },
+      { quando: { campo: "prev", igual: "nova ou com crescimento em relação ao exame prévio" }, resultado: "PET-CT, RM ou biópsia" },
+      { quando: { campo: "carac", igual: "suspeita" }, resultado: "PET-CT, RM ou biópsia" },
+      { quando: { todos: [{ campo: "onco", igual: true }, { campo: "tam", minimo: 1 }] }, resultado: "PET-CT, RM ou biópsia (metástase provável)" },
+      { quando: { todos: [{ campo: "onco", igual: true }, { campo: "tam", menor: 1 }] }, resultado: "RM em 6 a 12 meses" },
+      { quando: { campo: "carac", igual: "indeterminada" }, resultado: "RM em 6 meses e, se estável, em 12 meses" }
+    ] },
+    { id: "cat", rotulo: "ACR", tipo: "regras", regras: [
+      { quando: { campo: "carac", igual: "benigna" }, resultado: "benigna" },
+      { quando: { campo: "carac", igual: "suspeita" }, resultado: "suspeita" },
+      { quando: { campo: "carac", igual: "indeterminada" }, resultado: "indeterminada" }
+    ] }
+  ],
+  frases: [
+    { modelo: "Lesão esplênica hipoatenuante, homogênea, sem realce e com margens lisas, medindo {{tam}} cm.", quando: { todos: [{ campo: "carac", igual: "benigna" }, { campo: "num", igual: "única" }] } },
+    { modelo: "Lesão esplênica com realce e margens lisas, medindo {{tam}} cm.", quando: { todos: [{ campo: "carac", igual: "indeterminada" }, { campo: "num", igual: "única" }] } },
+    { modelo: "Lesão esplênica heterogênea, com realce, medindo {{tam}} cm.", quando: { todos: [{ campo: "carac", igual: "suspeita" }, { campo: "num", igual: "única" }] } },
+    { modelo: "Lesão esplênica medindo {{tam}} cm.", quando: { todos: [{ nao: { campo: "carac", preenchido: true } }, { campo: "num", igual: "única" }] } },
+    { modelo: "Múltiplas lesões esplênicas, a maior medindo {{tam}} cm.", quando: { campo: "num", igual: "múltiplas" } },
+    { modelo: "Atenuação de {{uh}} UH na fase portal." },
+    { modelo: "Apresenta {{susp}}." },
+    { modelo: "Apresenta-se {{prev}}." }
+  ],
+  conclusao: [
+    { modelo: "Lesão esplênica de aspecto benigno, provavelmente {{dx}}." },
+    { modelo: "Lesão esplênica de aspecto benigno.", quando: { todos: [{ campo: "carac", igual: "benigna" }, { nao: { campo: "dx", preenchido: true } }] } },
+    { modelo: "Lesão esplênica indeterminada (ACR 2013).", quando: { campo: "carac", igual: "indeterminada" } },
+    { modelo: "Lesão esplênica com características suspeitas (ACR 2013).", quando: { campo: "carac", igual: "suspeita" } },
+    { modelo: "Lesão esplênica a caracterizar.", quando: { nao: { campo: "carac", preenchido: true } } },
+    { modelo: "Recomendação (ACR 2013): {{rec}}.", quando: { campo: "conduta", igual: true } }
+  ],
+  resumo: [
+    { titulo: "Características", tabela: { cabecalho: ["Categoria", "Achados", "Conduta"], linhas: [
+      ["Benigna", "Homogênea, ≤ 20 UH, sem realce, margens lisas (cisto, hemangioma, hamartoma, linfangioma)", "Nada"],
+      ["Indeterminada", "Heterogênea, > 20 UH, com realce, margens lisas", "RM em 6 e 12 meses"],
+      ["Suspeita", "Heterogênea, com realce, margens irregulares, necrose, invasão do parênquima ou vascular, esplenomegalia acentuada", "PET-CT, RM ou biópsia"] ] } },
+    { titulo: "Fatores que mudam a conduta", itens: [
+      "Exame prévio: estável há ≥ 1 ano dispensa investigação; lesão nova ou crescendo vai para PET-CT, RM ou biópsia.",
+      "Câncer conhecido com potencial de metástase: lesão ≥ 1 cm é tratada como provável metástase (PET-CT, RM ou biópsia); < 1 cm, RM em 6 a 12 meses.",
+      "Lesões múltiplas, mal definidas ou heterogêneas em paciente oncológico favorecem metástase ou linfoma." ] },
+    { titulo: "Pegadinhas", itens: [
+      "Lesão esplênica achada no estadiamento de câncer ou em paciente sintomático não é incidental.",
+      "Realce periférico nodular descontínuo é incomum no hemangioma esplênico (diferente do fígado): não usar esse padrão como garantia.",
+      "Biópsia esplênica é pouco indicada (ex.: suspeita de angiossarcoma ou paciente oncológico); risco de sangramento baixo, mas exige retaguarda cirúrgica.",
+      "Linfangiomatose pode imitar metástases: a RM ajuda.",
+      "O limiar de 1 cm vem da literatura de fígado, não de dados próprios do baço." ] }
+  ],
+  referencias: [
+    "Heller MT, Harisinghani M, Neitlich JD, Yeghiayan P, Berland LL. Managing incidental findings on abdominal and pelvic CT and MRI, part 3: white paper of the ACR Incidental Findings Committee II on splenic and nodal findings. J Am Coll Radiol. 2013;10(11):833-839."
+  ],
+  casos: [
+    { entrada: { tam: 2, uh: 8, carac: "benigna", dx: "cisto" }, espera: { cat: "benigna", rec: "sem necessidade de investigação adicional" }, contem: "provavelmente cisto." },
+    { entrada: { tam: 1.5, uh: 45, carac: "indeterminada", conduta: true }, espera: { rec: "RM em 6 meses e, se estável, em 12 meses" }, contem: "Lesão esplênica indeterminada (ACR 2013)." },
+    { entrada: { tam: 1.5, carac: "indeterminada", prev: "estável há pelo menos 1 ano" }, espera: { rec: "sem necessidade de investigação adicional (estável há pelo menos 1 ano)" }, contem: "Apresenta-se estável há pelo menos 1 ano." },
+    { entrada: { tam: 1.5, carac: "indeterminada", prev: "nova ou com crescimento em relação ao exame prévio" }, espera: { rec: "PET-CT, RM ou biópsia" } },
+    { entrada: { tam: 3, carac: "suspeita", susp: ["margens irregulares", "áreas de necrose"] }, espera: { rec: "PET-CT, RM ou biópsia" }, contem: "Apresenta margens irregulares, áreas de necrose." },
+    { entrada: { tam: 1, carac: "indeterminada", onco: true }, espera: { rec: "PET-CT, RM ou biópsia (metástase provável)" } },
+    { entrada: { tam: 0.8, carac: "indeterminada", onco: true }, espera: { rec: "RM em 6 a 12 meses" } }
+  ]
+});
+
+/* Calculadora própria: cisto pancreático incidental (ACR 2017). Conteúdo escrito a partir da diretriz primária. */
+(globalThis.tutuCalcs ||= []).push({
+  id: "inc-cisto-pancreas", titulo: "Cisto pancreático incidental — ACR 2017", aba: "Incidentalomas", grupo: "Abdome", modalidade: "TC/RM",
+  palavras: "pancreas pancreatico cisto cistico ipmn ramo secundario mucinoso seroso cistoadenoma incidental seguimento wirsung ducto",
+  versao: "Megibow AJ et al., JACR 2017",
+  aviso: "Para cisto pancreático incidental em adulto assintomático. Não usar em pseudocisto/coleção pós-pancreatite, cisto sintomático, síndrome hereditária de câncer de pâncreas ou IPMN de ducto principal já conhecido.",
+  secoes: [
+    { id: "p", titulo: "Paciente", campos: [
+      { id: "idade", rotulo: "Idade", tipo: "numero", unidade: "anos" }
+    ] },
+    { id: "c", titulo: "Cisto", campos: [
+      { id: "local", rotulo: "Localização", tipo: "select", opcoes: [
+        { valor: "", rotulo: "—" }, { valor: "na cabeça", rotulo: "Cabeça" }, { valor: "no processo uncinado", rotulo: "Uncinado" },
+        { valor: "no colo", rotulo: "Colo" }, { valor: "no corpo", rotulo: "Corpo" }, { valor: "na cauda", rotulo: "Cauda" }] },
+      { id: "tam", rotulo: "Maior eixo", tipo: "numero", unidade: "cm", precisao: 1 },
+      { id: "ducto", rotulo: "Comunicação com o ducto principal", tipo: "select", opcoes: [
+        { valor: "", rotulo: "—" },
+        { valor: "comunica-se com o ducto pancreático principal", rotulo: "Comunica (provável IPMN de ramo secundário)" },
+        { valor: "não apresenta comunicação demonstrável com o ducto pancreático principal", rotulo: "Não comunica / indeterminada" }] },
+      { id: "dpp", rotulo: "Calibre do ducto principal", tipo: "numero", unidade: "mm" },
+      { id: "sca", rotulo: "Aspecto microcístico / cicatriz central (cistoadenoma seroso)", tipo: "check" },
+      { id: "preocup", rotulo: "Características preocupantes", tipo: "multi", opcoes: [
+        { valor: "parede espessada ou com realce", rotulo: "Parede espessa / com realce" },
+        { valor: "nódulo mural sem realce", rotulo: "Nódulo mural sem realce" }] },
+      { id: "solido", rotulo: "Componente sólido com realce (alto risco)", tipo: "check" },
+      { id: "icter", rotulo: "Icterícia obstrutiva com cisto na cabeça (alto risco)", tipo: "check" },
+      { id: "conduta", rotulo: "Incluir recomendação de conduta", tipo: "check" }
+    ] }
+  ],
+  calculos: [
+    { id: "dppcm", tipo: "formula", formula: "dpp / 10", entradas: ["dpp"], precisao: 1 },
+    { id: "faixa", rotulo: "Tamanho", tipo: "regras", regras: [
+      { quando: { campo: "tam", menor: 1.5 }, resultado: "< 1,5 cm" },
+      { quando: { campo: "tam", maximo: 2.5 }, resultado: "1,5 a 2,5 cm" },
+      { quando: { campo: "tam", maior: 2.5 }, resultado: "> 2,5 cm" }
+    ] },
+    { id: "gidade", rotulo: "Faixa etária", tipo: "regras", regras: [
+      { quando: { campo: "idade", menor: 65 }, resultado: "< 65 anos" },
+      { quando: { campo: "idade", menor: 80 }, resultado: "65 a 79 anos" },
+      { quando: { campo: "idade", minimo: 80 }, resultado: "≥ 80 anos" }
+    ] },
+    { id: "risco", rotulo: "Risco", tipo: "regras", regras: [
+      { quando: { algum: [{ campo: "solido", igual: true }, { campo: "icter", igual: true }, { campo: "dpp", minimo: 10 }] }, resultado: "estigma de alto risco" },
+      { quando: { algum: [{ campo: "preocup", preenchido: true }, { campo: "dpp", minimo: 7 }] }, resultado: "característica preocupante" }
+    ] },
+    { id: "rec", tipo: "regras", regras: [
+      { quando: { campo: "risco", preenchido: true },
+        resultado: "ecoendoscopia com punção aspirativa (EUS-FNA) e avaliação cirúrgica, conforme a condição clínica do paciente" },
+      { quando: { todos: [{ campo: "sca", igual: true }, { campo: "tam", maior: 4 }] },
+        resultado: "provável cistoadenoma seroso maior que 4 cm: considerar avaliação cirúrgica, conforme sintomas" },
+      { quando: { campo: "sca", igual: true }, resultado: "provável cistoadenoma seroso: conduta conforme sintomas e tamanho" },
+      { quando: { todos: [{ campo: "idade", minimo: 80 }, { campo: "tam", maximo: 2.5 }] },
+        resultado: "TC ou RM a cada 2 anos por 4 anos e, se estável, encerrar; seguir apenas se o paciente for candidato a tratamento" },
+      { quando: { todos: [{ campo: "idade", minimo: 80 }, { campo: "tam", maior: 2.5 }] },
+        resultado: "TC ou RM a cada 2 anos por 4 anos e, se estável, encerrar; EUS-FNA só se surgirem sinais de alto risco e o paciente for candidato a cirurgia" },
+      { quando: { campo: "tam", menor: 0.5 },
+        resultado: "uma TC ou RM em 2 anos; se estável, encerrar o seguimento" },
+      { quando: { todos: [{ campo: "tam", menor: 1.5 }, { campo: "idade", menor: 65 }] },
+        resultado: "TC ou RM anual por 5 anos e, se estável, a cada 2 anos por mais 4 anos; encerrar após 9 anos de estabilidade" },
+      { quando: { todos: [{ campo: "tam", menor: 1.5 }, { campo: "idade", minimo: 65 }] },
+        resultado: "TC ou RM a cada 2 anos por 10 anos; encerrar se estável" },
+      { quando: { todos: [{ campo: "tam", menor: 2 }, { campo: "tam", minimo: 1.5 }, { campo: "ducto", igual: "comunica-se com o ducto pancreático principal" }] },
+        resultado: "TC ou RM anual por 5 anos e, se estável, a cada 2 anos por mais 4 anos (alternativa: EUS-FNA)" },
+      { quando: { todos: [{ campo: "tam", maximo: 2.5 }, { campo: "tam", minimo: 2 }, { campo: "ducto", igual: "comunica-se com o ducto pancreático principal" }] },
+        resultado: "TC ou RM a cada 6 meses por 2 anos, anual por mais 2 anos e a cada 2 anos por mais 6 anos (alternativa: EUS-FNA)" },
+      { quando: { todos: [{ campo: "tam", maximo: 2.5 }, { campo: "tam", minimo: 1.5 }] },
+        resultado: "EUS-FNA ou TC/RM a cada 6 meses por 2 anos, anual por mais 2 anos e a cada 2 anos até completar 10 anos" },
+      { quando: { campo: "tam", maior: 2.5 },
+        resultado: "considerar EUS-FNA ou TC/RM a cada 6 meses por 2 anos, anual por mais 2 anos e a cada 2 anos por mais 6 anos; encerrar se estável" }
+    ] }
+  ],
+  frases: [
+    { modelo: "Lesão cística {{local}} do pâncreas, medindo {{tam}} cm." },
+    { modelo: "Lesão cística pancreática medindo {{tam}} cm.", quando: { nao: { campo: "local", preenchido: true } } },
+    { modelo: "A lesão {{ducto}}." },
+    { modelo: "Apresenta aspecto microcístico, sugestivo de cistoadenoma seroso.", quando: { campo: "sca", igual: true } },
+    { modelo: "Apresenta {{preocup}}." },
+    { modelo: "Apresenta componente sólido com realce.", quando: { campo: "solido", igual: true } },
+    { modelo: "Ducto pancreático principal com calibre de {{dppcm}} cm." }
+  ],
+  conclusao: [
+    { modelo: "Lesão cística pancreática de {{tam}} cm, com {{risco}} (ACR 2017)." },
+    { modelo: "Lesão cística pancreática com aspecto de cistoadenoma seroso.", quando: { todos: [{ campo: "sca", igual: true }, { nao: { campo: "risco", preenchido: true } }] } },
+    { modelo: "Lesão cística pancreática de {{tam}} cm, sem características preocupantes (ACR 2017: {{faixa}}).",
+      quando: { todos: [{ nao: { campo: "sca", igual: true } }, { nao: { campo: "risco", preenchido: true } }] } },
+    { modelo: "Recomendação (ACR 2017): {{rec}}.", quando: { campo: "conduta", igual: true } }
+  ],
+  resumo: [
+    { titulo: "Quando usar", itens: [
+      "Cisto pancreático achado incidentalmente em adulto assintomático; na dúvida, presume-se mucinoso (IPMN de ramo secundário é o mais comum).",
+      "Fora do escopo: pseudocisto e coleções após pancreatite, cisto sintomático, síndromes hereditárias e IPMN de ducto principal.",
+      "Seguimento preferencial por RM com contraste (ou TC com protocolo de pâncreas). Em geral, encerrar o seguimento aos 80 anos." ] },
+    { titulo: "Sinais de alarme", tabela: { cabecalho: ["Tipo", "Achados"], linhas: [
+      ["Estigmas de alto risco", "Icterícia obstrutiva com cisto na cabeça; componente sólido com realce; ducto principal ≥ 10 mm sem outra causa"],
+      ["Características preocupantes", "Cisto ≥ 3 cm; parede espessa ou com realce; nódulo mural sem realce; ducto principal ≥ 7 mm"],
+      ["Conduta", "Nódulo mural, parede espessa, ducto ≥ 7 mm ou icterícia: EUS-FNA e avaliação cirúrgica, qualquer que seja o tamanho"] ] } },
+    { titulo: "Seguimento sem sinais de alarme (< 80 anos)", tabela: { cabecalho: ["Cisto", "Seguimento"], linhas: [
+      ["< 0,5 cm", "Um exame em 2 anos; se estável, encerrar"],
+      ["< 1,5 cm, < 65 anos", "Anual por 5 anos, depois a cada 2 anos por 4 anos (9 anos)"],
+      ["< 1,5 cm, 65–79 anos", "A cada 2 anos por 10 anos"],
+      ["1,5–1,9 cm, comunica com o ducto", "Anual por 5 anos, depois a cada 2 anos por 4 anos (ou EUS-FNA)"],
+      ["2,0–2,5 cm, comunica com o ducto", "6/6 meses por 2 anos, anual por 2 anos, a cada 2 anos por 6 anos (ou EUS-FNA)"],
+      ["1,5–2,5 cm, sem comunicação ou indeterminada", "EUS-FNA ou 6/6 meses por 2 anos, anual por 2 anos, a cada 2 anos até 10 anos"],
+      ["> 2,5 cm, baixo risco", "Considerar EUS-FNA ou 6/6 meses por 2 anos, anual por 2 anos, a cada 2 anos por 6 anos"] ] } },
+    { titulo: "Idade ≥ 80 anos", itens: [
+      "Cisto ≤ 2,5 cm ou > 2,5 cm de baixo risco: TC/RM a cada 2 anos por 4 anos; se estável, encerrar.",
+      "Seguir só se o paciente for candidato a tratamento; considerar estado de saúde e preferência." ] },
+    { titulo: "Crescimento significativo (maior eixo)", itens: [
+      "Cisto < 0,5 cm: aumento de 100%. De 0,5 a < 1,5 cm: aumento de 50%. ≥ 1,5 cm: aumento de 20%.",
+      "Cisto < 1,5 cm que cresce ou chega a 1,5 cm passa para a faixa de 1,5–2,5 cm; cisto que cresce acima de 2,5 cm vai para EUS-FNA.",
+      "Crescimento > 2 mm/ano sugere comportamento mais agressivo." ] },
+    { titulo: "Pegadinhas", itens: [
+      "Descrever sempre a comunicação com o ducto principal e o calibre do ducto: mudam a conduta.",
+      "Cistoadenoma seroso (microcístico, em favo, cicatriz central calcificada) não é mucinoso: conduta pelos sintomas; avaliação cirúrgica se > 4 cm.",
+      "Cisto ≥ 3 cm sem outro sinal de alarme pode ser seguido com cuidado; não é indicação automática de cirurgia." ] }
+  ],
+  referencias: [
+    "Megibow AJ, Baker ME, Morgan DE, et al. Management of Incidental Pancreatic Cysts: A White Paper of the ACR Incidental Findings Committee. J Am Coll Radiol. 2017;14(7):911-923."
+  ],
+  casos: [
+    { entrada: { idade: 55, tam: 0.4 }, espera: { rec: "uma TC ou RM em 2 anos; se estável, encerrar o seguimento" } },
+    { entrada: { idade: 55, tam: 1.2, local: "na cauda" }, espera: { faixa: "< 1,5 cm", gidade: "< 65 anos", rec: "TC ou RM anual por 5 anos e, se estável, a cada 2 anos por mais 4 anos; encerrar após 9 anos de estabilidade" }, contem: "Lesão cística na cauda do pâncreas, medindo 1,2 cm." },
+    { entrada: { idade: 65, tam: 1.4 }, espera: { gidade: "65 a 79 anos", rec: "TC ou RM a cada 2 anos por 10 anos; encerrar se estável" } },
+    { entrada: { idade: 60, tam: 1.5, ducto: "comunica-se com o ducto pancreático principal" }, espera: { faixa: "1,5 a 2,5 cm", rec: "TC ou RM anual por 5 anos e, se estável, a cada 2 anos por mais 4 anos (alternativa: EUS-FNA)" } },
+    { entrada: { idade: 60, tam: 2.5, ducto: "comunica-se com o ducto pancreático principal" }, espera: { rec: "TC ou RM a cada 6 meses por 2 anos, anual por mais 2 anos e a cada 2 anos por mais 6 anos (alternativa: EUS-FNA)" } },
+    { entrada: { idade: 60, tam: 1.8, ducto: "não apresenta comunicação demonstrável com o ducto pancreático principal" }, espera: { rec: "EUS-FNA ou TC/RM a cada 6 meses por 2 anos, anual por mais 2 anos e a cada 2 anos até completar 10 anos" } },
+    { entrada: { idade: 70, tam: 3.2 }, espera: { faixa: "> 2,5 cm", risco: "", rec: "considerar EUS-FNA ou TC/RM a cada 6 meses por 2 anos, anual por mais 2 anos e a cada 2 anos por mais 6 anos; encerrar se estável" } },
+    { entrada: { idade: 70, tam: 1.2, dpp: 7, conduta: true }, espera: { risco: "característica preocupante", rec: "ecoendoscopia com punção aspirativa (EUS-FNA) e avaliação cirúrgica, conforme a condição clínica do paciente" }, contem: "calibre de 0,7 cm." },
+    { entrada: { idade: 70, tam: 2, dpp: 10 }, espera: { risco: "estigma de alto risco" } },
+    { entrada: { idade: 84, tam: 2 }, espera: { gidade: "≥ 80 anos", rec: "TC ou RM a cada 2 anos por 4 anos e, se estável, encerrar; seguir apenas se o paciente for candidato a tratamento" } },
+    { entrada: { idade: 50, tam: 4.5, sca: true }, espera: { rec: "provável cistoadenoma seroso maior que 4 cm: considerar avaliação cirúrgica, conforme sintomas" }, contem: "aspecto de cistoadenoma seroso" }
+  ]
+});
+
+/* Calculadora própria: lesão hepática incidental em TC (ACR 2017). Conteúdo escrito a partir da diretriz primária. */
+(globalThis.tutuCalcs ||= []).push({
+  id: "inc-figado", titulo: "Lesão hepática incidental em TC — ACR 2017", aba: "Incidentalomas", grupo: "Abdome", modalidade: "TC",
+  palavras: "figado hepatico hepatica lesao nodulo hipoatenuante incidental cisto hemangioma hnf flash filling pequena demais para caracterizar",
+  versao: "Gore RM et al., JACR 2017",
+  aviso: "Só para lesão hepática achada incidentalmente em adulto assintomático, em TC feita por outro motivo. Não usar quando o exame foi pedido para avaliar o fígado, na cirrose em rastreamento de CHC (usar LI-RADS) ou se houver invasão vascular, dilatação biliar ou linfonodomegalia (avaliação oncológica direta).",
+  secoes: [
+    { id: "p", titulo: "Paciente", campos: [
+      { id: "risco", rotulo: "Risco", tipo: "select", opcoes: [
+        { valor: "", rotulo: "—" },
+        { valor: "baixo", rotulo: "Baixo (sem câncer, sem hepatopatia ou fator de risco hepático)" },
+        { valor: "alto", rotulo: "Alto (câncer com potencial de metástase hepática, cirrose ou fator de risco hepático)" }] }
+    ] },
+    { id: "l", titulo: "Lesão", campos: [
+      { id: "num", rotulo: "Número", tipo: "select", opcoes: [
+        { valor: "única", rotulo: "Única" }, { valor: "múltiplas", rotulo: "Múltiplas (usar a maior / mais suspeita)" }] },
+      { id: "seg", rotulo: "Localização", tipo: "select", opcoes: [
+        { valor: "", rotulo: "—" }, { valor: "no segmento I", rotulo: "I" }, { valor: "no segmento II", rotulo: "II" },
+        { valor: "no segmento III", rotulo: "III" }, { valor: "no segmento IVa", rotulo: "IVa" }, { valor: "no segmento IVb", rotulo: "IVb" },
+        { valor: "no segmento V", rotulo: "V" }, { valor: "no segmento VI", rotulo: "VI" }, { valor: "no segmento VII", rotulo: "VII" },
+        { valor: "no segmento VIII", rotulo: "VIII" }, { valor: "no lobo direito", rotulo: "Lobo direito" }, { valor: "no lobo esquerdo", rotulo: "Lobo esquerdo" }] },
+      { id: "tam", rotulo: "Maior eixo", tipo: "numero", unidade: "cm", precisao: 1 },
+      { id: "carac", rotulo: "Características", tipo: "select", opcoes: [
+        { valor: "", rotulo: "—" },
+        { valor: "benigna", rotulo: "Benignas (cisto, hemangioma típico, HNF, alteração perfusional)" },
+        { valor: "flash", rotulo: "Hiper-realce arterial homogêneo (flash-filling)" },
+        { valor: "suspeita", rotulo: "Suspeitas" },
+        { valor: "pequena", rotulo: "Pequena demais para caracterizar" }] },
+      { id: "dx", rotulo: "Diagnóstico benigno", tipo: "select", mostrarSe: { campo: "carac", igual: "benigna" }, opcoes: [
+        { valor: "", rotulo: "—" },
+        { valor: "cisto simples (margens bem definidas, conteúdo homogêneo e atenuação de até 20 UH)", rotulo: "Cisto (≤ 20 UH, homogêneo, margens nítidas)" },
+        { valor: "hemangioma (realce periférico nodular descontínuo com preenchimento centrípeto)", rotulo: "Hemangioma típico" },
+        { valor: "hiperplasia nodular focal (realce arterial homogêneo, isoatenuante na fase portal)", rotulo: "HNF" },
+        { valor: "alteração perfusional ou deposição/poupança focal de gordura", rotulo: "Perfusional / gordura focal" }] },
+      { id: "susp", rotulo: "Achados suspeitos", tipo: "multi", mostrarSe: { campo: "carac", igual: "suspeita" }, opcoes: [
+        { valor: "margens mal definidas", rotulo: "Margens mal definidas" },
+        { valor: "conteúdo heterogêneo", rotulo: "Heterogênea" },
+        { valor: "atenuação acima de 20 UH na fase portal", rotulo: "> 20 UH na portal" },
+        { valor: "realce acima de 20 UH em relação à fase sem contraste", rotulo: "Realce > 20 UH" },
+        { valor: "espessamento ou nodularidade parietal", rotulo: "Parede espessa / nódulo mural" },
+        { valor: "septos espessos", rotulo: "Septos espessos" }] },
+      { id: "alarme", rotulo: "Achados associados (fora do algoritmo)", tipo: "multi", opcoes: [
+        { valor: "invasão vascular", rotulo: "Invasão vascular" },
+        { valor: "dilatação de vias biliares", rotulo: "Dilatação biliar" },
+        { valor: "linfonodomegalia", rotulo: "Linfonodomegalia" }] },
+      { id: "conduta", rotulo: "Incluir recomendação de conduta", tipo: "check" }
+    ] }
+  ],
+  calculos: [
+    { id: "faixa", rotulo: "Faixa", tipo: "regras", regras: [
+      { quando: { campo: "tam", menor: 1 }, resultado: "< 1 cm" },
+      { quando: { campo: "tam", menor: 1.5 }, resultado: "1 a 1,5 cm" },
+      { quando: { campo: "tam", minimo: 1.5 }, resultado: "≥ 1,5 cm" }
+    ] },
+    { id: "classe", tipo: "regras", regras: [
+      { quando: { todos: [{ campo: "faixa", preenchido: true }, { campo: "risco", igual: "alto" }] }, resultado: "alto risco" },
+      { quando: { todos: [{ campo: "faixa", preenchido: true }, { campo: "risco", igual: "baixo" }] }, resultado: "baixo risco" }
+    ] },
+    { id: "rec", tipo: "regras", regras: [
+      { quando: { campo: "alarme", preenchido: true },
+        resultado: "lesão fora do contexto de achado incidental (invasão vascular, dilatação biliar ou linfonodomegalia), com indicação de avaliação oncológica dirigida" },
+      { quando: { todos: [{ campo: "risco", igual: "alto" }, { campo: "tam", menor: 1 }] },
+        resultado: "RM em 3 a 6 meses para caracterização e avaliação de crescimento (TC é aceitável se já houver seguimento oncológico programado)" },
+      { quando: { campo: "carac", igual: "benigna" }, resultado: "sem necessidade de investigação adicional" },
+      { quando: { todos: [{ campo: "risco", igual: "baixo" }, { campo: "tam", menor: 1 }, { campo: "carac", igual: "suspeita" }] },
+        resultado: "considerar RM com contraste" },
+      { quando: { todos: [{ campo: "risco", igual: "baixo" }, { campo: "tam", menor: 1 }] },
+        resultado: "sem necessidade de investigação adicional (provavelmente benigna)" },
+      { quando: { todos: [{ campo: "carac", igual: "suspeita" }, { campo: "risco", igual: "alto" }, { campo: "tam", minimo: 1.5 }] },
+        resultado: "RM com contraste, no mínimo; lesões grandes e muito suspeitas podem seguir direto para biópsia (preferir agulha grossa)" },
+      { quando: { campo: "carac", igual: "suspeita" }, resultado: "RM com contraste" },
+      { quando: { todos: [{ campo: "carac", igual: "flash" }, { campo: "risco", igual: "baixo" }, { campo: "tam", menor: 1.5 }] },
+        resultado: "sem necessidade de investigação adicional (hiper-realce arterial homogêneo < 1,5 cm em baixo risco costuma ser benigno)" },
+      { quando: { campo: "carac", igual: "flash" }, resultado: "RM com contraste" },
+      { quando: { todos: [{ campo: "risco", igual: "alto" }, { campo: "tam", minimo: 1 }] },
+        resultado: "RM com contraste (lesão sem características benignas em paciente de alto risco)" },
+      { quando: { todos: [{ campo: "risco", igual: "baixo" }, { campo: "tam", minimo: 1 }] },
+        resultado: "RM com contraste para caracterização" }
+    ] }
+  ],
+  frases: [
+    { modelo: "Lesão hepática hipoatenuante {{seg}}, medindo {{tam}} cm.", quando: { campo: "num", igual: "única" } },
+    { modelo: "Lesão hepática hipoatenuante medindo {{tam}} cm.", quando: { todos: [{ campo: "num", igual: "única" }, { nao: { campo: "seg", preenchido: true } }] } },
+    { modelo: "Múltiplas lesões hepáticas hipoatenuantes, a maior {{seg}}, medindo {{tam}} cm.", quando: { campo: "num", igual: "múltiplas" } },
+    { modelo: "Múltiplas lesões hepáticas hipoatenuantes, a maior medindo {{tam}} cm.", quando: { todos: [{ campo: "num", igual: "múltiplas" }, { nao: { campo: "seg", preenchido: true } }] } },
+    { modelo: "Apresenta características de {{dx}}." },
+    { modelo: "Apresenta {{susp}}." },
+    { modelo: "Apresenta hiper-realce arterial homogêneo (padrão de enchimento rápido), sem outras fases que permitam caracterização.", quando: { campo: "carac", igual: "flash" } },
+    { modelo: "É pequena demais para caracterização adequada pela tomografia.", quando: { campo: "carac", igual: "pequena" } },
+    { modelo: "Associa-se a {{alarme}}." }
+  ],
+  conclusao: [
+    { modelo: "Lesão hepática com características de {{dx}}." },
+    { modelo: "Lesão hepática de aspecto benigno.", quando: { todos: [{ campo: "carac", igual: "benigna" }, { nao: { campo: "dx", preenchido: true } }] } },
+    { modelo: "Lesão hepática pequena demais para caracterização (ACR 2017: {{faixa}}, {{classe}}).", quando: { campo: "carac", igual: "pequena" } },
+    { modelo: "Lesão hepática hipervascular indeterminada (ACR 2017: {{faixa}}, {{classe}}).", quando: { campo: "carac", igual: "flash" } },
+    { modelo: "Lesão hepática com características suspeitas (ACR 2017: {{faixa}}, {{classe}}).", quando: { campo: "carac", igual: "suspeita" } },
+    { modelo: "Lesão hepática indeterminada (ACR 2017: {{faixa}}, {{classe}}).", quando: { nao: { campo: "carac", preenchido: true } } },
+    { modelo: "Recomendação (ACR 2017): {{rec}}.", quando: { campo: "conduta", igual: true } }
+  ],
+  resumo: [
+    { titulo: "Quando usar", itens: [
+      "Lesão hepática focal achada em TC de adulto assintomático, feita por motivo não relacionado ao fígado.",
+      "Fora do escopo: exame pedido para avaliar o fígado, cirrose em rastreamento (LI-RADS) e lesão com invasão vascular, dilatação biliar ou linfonodomegalia (avaliação oncológica direta)." ] },
+    { titulo: "Risco do paciente", itens: [
+      "Baixo risco: sem câncer conhecido, sem disfunção hepática e sem fator de risco hepático. Dentro desse grupo, acima de 40 anos o risco é um pouco maior.",
+      "Alto risco: câncer com tendência a metástase hepática, cirrose ou fator de risco hepático (hepatite viral, esteato-hepatite, etilismo, colangite esclerosante, colangite biliar primária, cisto de colédoco, hemocromatose e outras doenças hereditárias, uso de anabolizantes)." ] },
+    { titulo: "Características", itens: [
+      "Benignas: margens nítidas e conteúdo homogêneo com atenuação de até cerca de 20 UH (sem contraste ou na portal); padrão típico de hemangioma ou de HNF; alteração perfusional ou gordura focal.",
+      "Suspeitas: margens mal definidas, heterogeneidade, parede espessa ou nodular, septos espessos, atenuação > 20 UH na portal (sem pseudorrealce) ou realce > 20 UH em relação à fase sem contraste.",
+      "Flash-filling: hiper-realce homogêneo na fase arterial (inclusive arterial tardia). Se houver outras fases, classificar pelo comportamento nelas (hemangioma, CHC etc.)." ] },
+    { titulo: "Conduta", tabela: { cabecalho: ["Tamanho", "Baixo risco", "Alto risco"], linhas: [
+      ["< 1 cm", "Nada (provavelmente benigna); se suspeita, considerar RM", "RM em 3–6 meses (ou TC do seguimento oncológico já programado)"],
+      ["1–1,5 cm", "Benigna ou flash: nada. Suspeita: RM", "Benigna: nada. Suspeita ou flash: RM"],
+      ["≥ 1,5 cm", "Benigna: nada. Suspeita ou flash: RM", "Sem critério de benignidade: RM no mínimo; lesão grande muito suspeita pode ir direto à biópsia"] ] } },
+    { titulo: "Pegadinhas", itens: [
+      "Cisto pode passar de 20 UH por pseudorrealce em lesão pequena: julgamento do radiologista, comparar com a fase sem contraste.",
+      "Na cirrose, pequenas áreas hipervasculares em cunha costumam ser perfusionais e benignas.",
+      "HNF × adenoma: lesão > 3 cm subcapsular em mulher jovem merece RM com contraste hepatobiliar (a HNF capta na fase hepatobiliar).",
+      "Exames prévios resolvem a maioria dos casos: estabilidade documentada vale mais que qualquer critério morfológico." ] }
+  ],
+  referencias: [
+    "Gore RM, Pickhardt PJ, Mortele KJ, et al. Management of Incidental Liver Lesions on CT: A White Paper of the ACR Incidental Findings Committee. J Am Coll Radiol. 2017;14(11):1429-1437."
+  ],
+  casos: [
+    { entrada: { risco: "baixo", tam: 0.6, carac: "pequena", seg: "no segmento VII" }, espera: { faixa: "< 1 cm", rec: "sem necessidade de investigação adicional (provavelmente benigna)" } },
+    { entrada: { risco: "alto", tam: 0.8, carac: "pequena", conduta: true }, espera: { rec: "RM em 3 a 6 meses para caracterização e avaliação de crescimento (TC é aceitável se já houver seguimento oncológico programado)" }, contem: "cm, alto risco)." },
+    { entrada: { risco: "baixo", tam: 1.2, carac: "flash" }, espera: { faixa: "1 a 1,5 cm", rec: "sem necessidade de investigação adicional (hiper-realce arterial homogêneo < 1,5 cm em baixo risco costuma ser benigno)" } },
+    { entrada: { risco: "baixo", tam: 1.5, carac: "flash" }, espera: { faixa: "≥ 1,5 cm", rec: "RM com contraste" } },
+    { entrada: { risco: "alto", tam: 1.2, carac: "flash" }, espera: { rec: "RM com contraste" } },
+    { entrada: { risco: "alto", tam: 2.4, carac: "benigna", dx: "hemangioma (realce periférico nodular descontínuo com preenchimento centrípeto)", seg: "no segmento VI", conduta: true },
+      espera: { rec: "sem necessidade de investigação adicional" }, contem: "Lesão hepática hipoatenuante no segmento VI, medindo 2,4 cm." },
+    { entrada: { risco: "alto", tam: 3, carac: "suspeita", susp: ["margens mal definidas", "conteúdo heterogêneo"] },
+      espera: { rec: "RM com contraste, no mínimo; lesões grandes e muito suspeitas podem seguir direto para biópsia (preferir agulha grossa)" }, contem: "Apresenta margens mal definidas, conteúdo heterogêneo." },
+    { entrada: { risco: "baixo", tam: 1.8, carac: "suspeita" }, espera: { rec: "RM com contraste" } },
+    { entrada: { risco: "baixo", tam: 2, carac: "suspeita", alarme: ["invasão vascular"] }, espera: { rec: "lesão fora do contexto de achado incidental (invasão vascular, dilatação biliar ou linfonodomegalia), com indicação de avaliação oncológica dirigida" }, contem: "Associa-se a invasão vascular." }
+  ]
+});
+
+/* Calculadora própria: lesão hipofisária incidental em TC/RM/PET (ACR 2018). Conteúdo escrito a partir da diretriz primária. */
+(globalThis.tutuCalcs ||= []).push({
+  id: "inc-hipofise", titulo: "Lesão hipofisária incidental — ACR 2018", aba: "Incidentalomas", grupo: "Neuro", modalidade: "TC/RM/PET",
+  palavras: "hipofise hipofisaria sela turcica adenoma microadenoma macroadenoma rathke cisto quiasma incidentaloma pet fdg",
+  versao: "Hoang JK et al., JACR 2018",
+  aviso: "Para lesão hipofisária achada incidentalmente em adulto (≥ 18 anos) assintomático, em exame feito por outro motivo. Se houver sintomas de disfunção hipofisária ou alteração visual, a investigação é dirigida e não incidental.",
+  secoes: [
+    { id: "l", titulo: "Lesão", campos: [
+      { id: "exame", rotulo: "Exame", tipo: "select", opcoes: [
+        { valor: "TC", rotulo: "TC" }, { valor: "RM não dedicada", rotulo: "RM de crânio" },
+        { valor: "RM de sela", rotulo: "RM de sela" }, { valor: "PET", rotulo: "PET-CT/PET-RM" }] },
+      { id: "comp", rotulo: "Composição", tipo: "select", opcoes: [
+        { valor: "", rotulo: "—" },
+        { valor: "cística, sem componente sólido com realce,", rotulo: "Cística simples" },
+        { valor: "sólida", rotulo: "Sólida" },
+        { valor: "sólido-cística", rotulo: "Mista" },
+        { valor: "de composição indeterminada", rotulo: "Indeterminada (tratar como sólida)" }] },
+      { id: "tam", rotulo: "Maior eixo", tipo: "numero", unidade: "cm", precisao: 1 },
+      { id: "efeito", rotulo: "Efeito de massa / invasão", tipo: "multi", opcoes: [
+        { valor: "efeito de massa sobre o quiasma óptico", rotulo: "Quiasma óptico" },
+        { valor: "invasão do seio cavernoso", rotulo: "Seio cavernoso" },
+        { valor: "extensão ao seio esfenoidal", rotulo: "Seio esfenoidal" }] },
+      { id: "pet", rotulo: "Captação de FDG", tipo: "check" },
+      { id: "sint", rotulo: "Sintomas de disfunção hipofisária", tipo: "check" },
+      { id: "limit", rotulo: "Doença disseminada / comorbidades graves", tipo: "check" },
+      { id: "conduta", rotulo: "Incluir recomendação de conduta", tipo: "check" }
+    ] }
+  ],
+  calculos: [
+    { id: "cls", rotulo: "Classe", tipo: "regras", regras: [
+      { quando: { campo: "comp", igual: "cística, sem componente sólido com realce," }, resultado: "provável cisto da bolsa de Rathke" },
+      { quando: { campo: "tam", minimo: 1 }, resultado: "macrolesão" },
+      { quando: { campo: "tam", minimo: 0.5 }, resultado: "microlesão de 0,5 a 0,9 cm" },
+      { quando: { campo: "tam", menor: 0.5 }, resultado: "microlesão menor que 0,5 cm" }
+    ] },
+    { id: "rec", tipo: "regras", regras: [
+      { quando: { campo: "efeito", preenchido: true }, resultado: "avaliação endocrinológica e/ou neurocirúrgica precoce, com RM dedicada de sela" },
+      { quando: { campo: "limit", igual: true }, resultado: "investigação pode ser dispensada na ausência de efeito de massa ou sintomas, considerando a doença de base" },
+      { quando: { todos: [{ campo: "pet", igual: true }, { algum: [{ nao: { campo: "tam", preenchido: true } }, { nao: { campo: "comp", preenchido: true } }] }] },
+        resultado: "RM dedicada de sela (composição, tamanho ou efeito de massa não definidos)" },
+      { quando: { campo: "comp", igual: "cística, sem componente sólido com realce," }, resultado: "sem necessidade de seguimento por imagem" },
+      { quando: { todos: [{ campo: "tam", minimo: 1 }, { campo: "exame", diferente: "RM de sela" }] },
+        resultado: "RM dedicada de sela e avaliação endocrinológica (hipersecreção e hipopituitarismo); RM de controle em 6 a 12 meses para avaliar crescimento" },
+      { quando: { campo: "tam", minimo: 1 },
+        resultado: "avaliação endocrinológica (hipersecreção e hipopituitarismo) e RM de sela em 6 a 12 meses para avaliar crescimento" },
+      { quando: { campo: "tam", minimo: 0.5 },
+        resultado: "correlação clínica e avaliação hormonal se houver suspeita de hipersecreção; seguimento por imagem pode ser dispensado se não secretora e sem hipopituitarismo" },
+      { quando: { campo: "tam", menor: 0.5 },
+        resultado: "confirmar que se trata de lesão verdadeira (pseudolesões são comuns); se real, sem necessidade de seguimento por imagem" }
+    ] }
+  ],
+  frases: [
+    { modelo: "Lesão {{comp}} na hipófise, medindo {{tam}} cm." },
+    { modelo: "Lesão hipofisária medindo {{tam}} cm.", quando: { nao: { campo: "comp", preenchido: true } } },
+    { modelo: "Determina {{efeito}}." },
+    { modelo: "Não determina efeito de massa sobre o quiasma óptico nem invade o seio cavernoso.", quando: { todos: [{ campo: "tam", preenchido: true }, { nao: { campo: "efeito", preenchido: true } }] } },
+    { modelo: "Apresenta captação de FDG.", quando: { campo: "pet", igual: true } }
+  ],
+  conclusao: [
+    { modelo: "Lesão hipofisária incidental ({{cls}}), com efeito de massa ou invasão.", quando: { campo: "efeito", preenchido: true } },
+    { modelo: "Lesão hipofisária incidental ({{cls}}).", quando: { nao: { campo: "efeito", preenchido: true } } },
+    { modelo: "Recomendação (ACR 2018): {{rec}}.", quando: { campo: "conduta", igual: true } },
+    { modelo: "Sintomas de disfunção hipofisária indicam avaliação endocrinológica, independentemente do tamanho.", quando: { todos: [{ campo: "conduta", igual: true }, { campo: "sint", igual: true }] } }
+  ],
+  resumo: [
+    { titulo: "Quando usar", itens: [
+      "Lesão hipofisária achada incidentalmente em adulto assintomático, em TC, RM ou PET feitos por outro motivo.",
+      "Exame dedicado: RM de sela com cortes ≤ 3 mm coronais e sagitais em T1 antes e após contraste, FOV pequeno. TC dedicada é alternativa quando não há RM." ] },
+    { titulo: "Conduta", tabela: { cabecalho: ["Lesão", "Conduta"], linhas: [
+      ["Cisto simples (sem componente sólido com realce)", "Provável cisto da bolsa de Rathke: sem seguimento, salvo se volumoso com efeito de massa"],
+      ["Sólida/mista < 5 mm", "Confirmar que é real (pseudolesão é comum); se real, sem seguimento. Correlacionar hipersecreção"],
+      ["Sólida/mista 5–9 mm", "Correlação clínica; testes hormonais se suspeita de hipersecreção; imagem pode ser dispensada se não secretora e sem hipopituitarismo"],
+      ["Sólida/mista ≥ 10 mm", "Avaliação endocrinológica e RM de sela em 6–12 meses"],
+      ["Qualquer lesão com efeito de massa ou invasão", "Encaminhamento endocrinológico e/ou neurocirúrgico precoce"] ] } },
+    { titulo: "PET com FDG", itens: [
+      "Captação hipofisária incidental é rara (cerca de 0,07% dos exames); mais da metade são adenomas, mas metástase, histiocitose e hipofisite entram no diferencial.",
+      "Não reportar SUV (não diferencia as causas). Descrever composição, tamanho e efeito de massa se visíveis; se não der, RM de sela.",
+      "Em doença metastática disseminada ou comorbidades graves, lesão pequena sem efeito de massa pode não precisar de investigação." ] },
+    { titulo: "Pegadinhas", itens: [
+      "Composição indeterminada: tratar como sólida.",
+      "Descrever sempre quiasma óptico, nervos ópticos e seios cavernosos; o efeito de massa define a urgência.",
+      "Cisto de Rathke pode ser hiperdenso na TC ou hiperintenso em T1 por conteúdo proteico.",
+      "A diretriz fixa apenas o primeiro controle (6–12 meses) para lesão ≥ 10 mm; o seguimento seguinte é definido com o endocrinologista." ] }
+  ],
+  referencias: [
+    "Hoang JK, Hoffman AR, González RG, et al. Management of Incidental Pituitary Findings on CT, MRI, and 18F-Fluorodeoxyglucose PET: A White Paper of the ACR Incidental Findings Committee. J Am Coll Radiol. 2018;15(7):966-972."
+  ],
+  casos: [
+    { entrada: { comp: "sólida", tam: 0.4 }, espera: { cls: "microlesão menor que 0,5 cm", rec: "confirmar que se trata de lesão verdadeira (pseudolesões são comuns); se real, sem necessidade de seguimento por imagem" } },
+    { entrada: { comp: "sólida", tam: 0.5, exame: "RM de sela" }, espera: { cls: "microlesão de 0,5 a 0,9 cm", rec: "correlação clínica e avaliação hormonal se houver suspeita de hipersecreção; seguimento por imagem pode ser dispensado se não secretora e sem hipopituitarismo" }, contem: "Não determina efeito de massa" },
+    { entrada: { comp: "sólida", tam: 1, exame: "TC", conduta: true }, espera: { cls: "macrolesão", rec: "RM dedicada de sela e avaliação endocrinológica (hipersecreção e hipopituitarismo); RM de controle em 6 a 12 meses para avaliar crescimento" }, contem: "Lesão hipofisária incidental (macrolesão)." },
+    { entrada: { comp: "sólido-cística", tam: 1.3, exame: "RM de sela" }, espera: { rec: "avaliação endocrinológica (hipersecreção e hipopituitarismo) e RM de sela em 6 a 12 meses para avaliar crescimento" } },
+    { entrada: { comp: "sólida", tam: 2.2, efeito: ["efeito de massa sobre o quiasma óptico"] }, espera: { rec: "avaliação endocrinológica e/ou neurocirúrgica precoce, com RM dedicada de sela" }, contem: "Determina efeito de massa sobre o quiasma óptico." },
+    { entrada: { comp: "cística, sem componente sólido com realce,", tam: 0.8 }, espera: { cls: "provável cisto da bolsa de Rathke", rec: "sem necessidade de seguimento por imagem" }, contem: "Lesão cística, sem componente sólido com realce, na hipófise, medindo 0,8 cm." },
+    { entrada: { exame: "PET", pet: true }, espera: { rec: "RM dedicada de sela (composição, tamanho ou efeito de massa não definidos)" }, contem: "Apresenta captação de FDG." }
+  ]
+});
+
+/* Calculadora própria: massa mediastinal incidental em TC (ACR 2018). Conteúdo escrito a partir da diretriz primária. */
+(globalThis.tutuCalcs ||= []).push({
+  id: "inc-mediastino", titulo: "Massa mediastinal incidental em TC — ACR 2018", aba: "Incidentalomas", grupo: "Tórax", modalidade: "TC",
+  palavras: "mediastino mediastinal massa timo timico timoma hiperplasia cisto pericardico broncogenico pre-vascular anterior paravertebral neurogenico incidental",
+  versao: "Munden RF et al., JACR 2018",
+  aviso: "Para massa mediastinal achada incidentalmente em TC de tórax de adulto assintomático. Não usar em linfonodomegalia isolada, paciente oncológico em estadiamento ou com sintomas atribuíveis à massa. A diretriz é descritiva: a conduta depende do compartimento e da composição.",
+  secoes: [
+    { id: "p", titulo: "Paciente", campos: [
+      { id: "idade", rotulo: "Idade", tipo: "numero", unidade: "anos" },
+      { id: "rebote", rotulo: "Fator para hiperplasia tímica (QT, RT, corticoide, estresse recente)", tipo: "check" }
+    ] },
+    { id: "m", titulo: "Massa", campos: [
+      { id: "comp", rotulo: "Compartimento", tipo: "select", opcoes: [
+        { valor: "", rotulo: "—" },
+        { valor: "no mediastino pré-vascular (anterior)", rotulo: "Pré-vascular (anterior)" },
+        { valor: "no mediastino visceral (médio)", rotulo: "Visceral (médio)" },
+        { valor: "no mediastino paravertebral (posterior)", rotulo: "Paravertebral (posterior)" }] },
+      { id: "tam", rotulo: "Maior eixo", tipo: "numero", unidade: "cm", precisao: 1 },
+      { id: "aten", rotulo: "Composição", tipo: "select", opcoes: [
+        { valor: "", rotulo: "—" },
+        { valor: "com atenuação de gordura", rotulo: "Gordura" },
+        { valor: "cística, com atenuação líquida (0 a 20 UH), paredes finas e sem realce", rotulo: "Cística simples (≤ 20 UH)" },
+        { valor: "cística, com conteúdo hiperatenuante (acima de 20 UH)", rotulo: "Cística densa (> 20 UH)" },
+        { valor: "com atenuação de partes moles", rotulo: "Partes moles" }] },
+      { id: "cardiofr", rotulo: "No ângulo cardiofrênico", tipo: "check", mostrarSe: { campo: "aten", igual: "cística, com atenuação líquida (0 a 20 UH), paredes finas e sem realce" } },
+      { id: "formatimo", rotulo: "Mantém a forma do timo (triangular/bilobada, com gordura de permeio)", tipo: "check",
+        mostrarSe: { todos: [{ campo: "aten", igual: "com atenuação de partes moles" }, { campo: "comp", igual: "no mediastino pré-vascular (anterior)" }] } },
+      { id: "agress", rotulo: "Sinais de agressividade", tipo: "multi", opcoes: [
+        { valor: "invasão de estruturas adjacentes", rotulo: "Invasão local" },
+        { valor: "linfonodomegalias", rotulo: "Linfonodomegalias" },
+        { valor: "derrame pleural", rotulo: "Derrame pleural" },
+        { valor: "heterogeneidade com áreas de necrose", rotulo: "Heterogênea / necrose" }] },
+      { id: "conduta", rotulo: "Incluir recomendação de conduta", tipo: "check" }
+    ] }
+  ],
+  calculos: [
+    { id: "dx", rotulo: "Hipótese", tipo: "regras", regras: [
+      { quando: { campo: "agress", preenchido: true }, resultado: "neoplasia de comportamento agressivo" },
+      { quando: { campo: "comp", igual: "no mediastino paravertebral (posterior)" }, resultado: "lesão de provável origem neural" },
+      { quando: { campo: "aten", igual: "com atenuação de gordura" }, resultado: "lesão com conteúdo de gordura (lipoma, lipomatose ou timolipoma)" },
+      { quando: { campo: "cardiofr", igual: true }, resultado: "cisto pericárdico" },
+      { quando: { todos: [{ campo: "aten", igual: "cística, com atenuação líquida (0 a 20 UH), paredes finas e sem realce" }, { campo: "comp", igual: "no mediastino pré-vascular (anterior)" }] },
+        resultado: "cisto tímico" },
+      { quando: { campo: "aten", igual: "cística, com atenuação líquida (0 a 20 UH), paredes finas e sem realce" }, resultado: "cisto de duplicação do intestino anterior (broncogênico ou esofágico)" },
+      { quando: { campo: "aten", igual: "cística, com conteúdo hiperatenuante (acima de 20 UH)" }, resultado: "cisto de conteúdo proteico ou hemorrágico, sem excluir lesão sólida" },
+      { quando: { campo: "formatimo", igual: true }, resultado: "timo normal ou hiperplasia tímica" },
+      { quando: { todos: [{ campo: "comp", igual: "no mediastino pré-vascular (anterior)" }, { campo: "aten", igual: "com atenuação de partes moles" }, { campo: "idade", minimo: 40 }] },
+        resultado: "timoma" },
+      { quando: { todos: [{ campo: "comp", igual: "no mediastino pré-vascular (anterior)" }, { campo: "aten", igual: "com atenuação de partes moles" }] },
+        resultado: "hiperplasia tímica, timoma ou linfoma" },
+      { quando: { campo: "aten", igual: "com atenuação de partes moles" }, resultado: "lesão sólida do mediastino visceral (linfonodal, esofágica ou outra)" }
+    ] },
+    { id: "rec", tipo: "regras", regras: [
+      { quando: { campo: "agress", preenchido: true }, resultado: "investigação com amostragem tecidual e estadiamento (PET-CT conforme a suspeita)" },
+      { quando: { campo: "comp", igual: "no mediastino paravertebral (posterior)" }, resultado: "RM (alta probabilidade de origem neural)" },
+      { quando: { campo: "aten", igual: "com atenuação de gordura" }, resultado: "sem necessidade de investigação adicional; ressecção apenas se volumosa e sintomática" },
+      { quando: { campo: "aten", igual: "cística, com atenuação líquida (0 a 20 UH), paredes finas e sem realce" }, resultado: "sem necessidade de investigação adicional" },
+      { quando: { campo: "aten", igual: "cística, com conteúdo hiperatenuante (acima de 20 UH)" }, resultado: "RM para diferenciar conteúdo cístico de componente sólido e identificar septos" },
+      { quando: { campo: "formatimo", igual: true }, resultado: "sem necessidade de investigação adicional; se houver dúvida, RM com desvio químico ou TC em 3 meses" },
+      { quando: { todos: [{ campo: "comp", igual: "no mediastino pré-vascular (anterior)" }, { campo: "aten", igual: "com atenuação de partes moles" }, { algum: [{ campo: "idade", menor: 40 }, { campo: "rebote", igual: true }] }] },
+        resultado: "RM com desvio químico (fase oposta) ou TC em 3 meses para diferenciar hiperplasia tímica de neoplasia" },
+      { quando: { todos: [{ campo: "comp", igual: "no mediastino pré-vascular (anterior)" }, { campo: "aten", igual: "com atenuação de partes moles" }] },
+        resultado: "RM para caracterização (PET-CT conforme a suspeita) e avaliação pela cirurgia torácica" },
+      { quando: { campo: "aten", igual: "com atenuação de partes moles" }, resultado: "investigação dirigida pela hipótese (TC com contraste, RM ou PET-CT)" }
+    ] }
+  ],
+  frases: [
+    { modelo: "Formação {{comp}}, medindo {{tam}} cm, {{aten}}." },
+    { modelo: "Formação mediastinal medindo {{tam}} cm, {{aten}}.", quando: { nao: { campo: "comp", preenchido: true } } },
+    { modelo: "Localiza-se no ângulo cardiofrênico.", quando: { campo: "cardiofr", igual: true } },
+    { modelo: "Mantém a morfologia habitual do timo, com gordura de permeio.", quando: { campo: "formatimo", igual: true } },
+    { modelo: "Associa-se a {{agress}}." }
+  ],
+  conclusao: [
+    { modelo: "Formação {{comp}}, sugestiva de {{dx}}." },
+    { modelo: "Formação mediastinal sugestiva de {{dx}}.", quando: { nao: { campo: "comp", preenchido: true } } },
+    { modelo: "Recomendação (ACR 2018): {{rec}}.", quando: { campo: "conduta", igual: true } }
+  ],
+  resumo: [
+    { titulo: "Como descrever", itens: [
+      "Compartimento (pré-vascular, visceral ou paravertebral), composição (gordura, cística, partes moles), atenuação, realce, contornos e sinais de invasão.",
+      "Comparar com exames prévios: estabilidade documentada muda tudo." ] },
+    { titulo: "Conduta por achado", tabela: { cabecalho: ["Achado", "Hipótese", "Conduta"], linhas: [
+      ["Gordura", "Lipoma, lipomatose, timolipoma", "Nada (ressecção se volumosa e sintomática)"],
+      ["Cística simples, pré-vascular", "Cisto tímico", "Nada"],
+      ["Cística simples, ângulo cardiofrênico", "Cisto pericárdico", "Nada"],
+      ["Cística densa (> 20 UH)", "Cisto proteico × lesão sólida", "RM"],
+      ["Partes moles com forma de timo, jovem", "Timo normal / hiperplasia", "Nada; na dúvida, RM com desvio químico ou TC em 3 meses"],
+      ["Partes moles oval/redonda, ≥ 40 anos", "Timoma", "RM / PET-CT conforme suspeita, cirurgia torácica"],
+      ["Paravertebral", "Tumor neurogênico", "RM"],
+      ["Invasão, linfonodos, derrame, necrose", "Carcinoma tímico, carcinoide, linfoma, germinativo", "Amostragem tecidual e estadiamento"] ] } },
+    { titulo: "Timo", itens: [
+      "Timo normal e hiperplasia perdem sinal na RM em fase oposta (gordura microscópica); timoma, carcinoma e linfoma não perdem.",
+      "Hiperplasia de rebote: após quimioterapia, radioterapia, corticoide ou estresse (queimadura, trauma); também em miastenia, hipertireoidismo, colagenoses e AIDS.",
+      "Acima de 40 anos, nódulo de partes moles homogêneo no timo sugere timoma, sobretudo com miastenia ou síndrome paraneoplásica.",
+      "Linfoma envolve os vasos sem invadi-los; costuma haver linfonodos em outras cadeias." ] },
+    { titulo: "Pegadinhas", itens: [
+      "Cisto com > 20 UH na TC pode ser só conteúdo proteico: a RM resolve.",
+      "Nódulos pré-vasculares pequenos (< 3 cm) muitas vezes ficam estáveis, mas alguns crescem lentamente ao longo de anos: não presumir benignidade sem caracterização.",
+      "Toda massa paravertebral merece RM, pela alta probabilidade de origem neural." ] }
+  ],
+  referencias: [
+    "Munden RF, Carter BW, Chiles C, et al. Managing Incidental Findings on Thoracic CT: Mediastinal and Cardiovascular Findings. A White Paper of the ACR Incidental Findings Committee. J Am Coll Radiol. 2018;15(8):1087-1096."
+  ],
+  casos: [
+    { entrada: { comp: "no mediastino pré-vascular (anterior)", aten: "cística, com atenuação líquida (0 a 20 UH), paredes finas e sem realce", tam: 2.3 },
+      espera: { dx: "cisto tímico", rec: "sem necessidade de investigação adicional" }, contem: "Formação no mediastino pré-vascular (anterior), medindo 2,3 cm, cística, com atenuação líquida (0 a 20 UH), paredes finas e sem realce." },
+    { entrada: { comp: "no mediastino visceral (médio)", aten: "cística, com atenuação líquida (0 a 20 UH), paredes finas e sem realce", cardiofr: true, tam: 4 }, espera: { dx: "cisto pericárdico" } },
+    { entrada: { comp: "no mediastino visceral (médio)", aten: "cística, com conteúdo hiperatenuante (acima de 20 UH)", tam: 3 }, espera: { rec: "RM para diferenciar conteúdo cístico de componente sólido e identificar septos" } },
+    { entrada: { comp: "no mediastino pré-vascular (anterior)", aten: "com atenuação de partes moles", idade: 28, formatimo: true }, espera: { dx: "timo normal ou hiperplasia tímica" } },
+    { entrada: { comp: "no mediastino pré-vascular (anterior)", aten: "com atenuação de partes moles", idade: 35, tam: 2 }, espera: { rec: "RM com desvio químico (fase oposta) ou TC em 3 meses para diferenciar hiperplasia tímica de neoplasia" } },
+    { entrada: { comp: "no mediastino pré-vascular (anterior)", aten: "com atenuação de partes moles", idade: 40, tam: 2.5, conduta: true },
+      espera: { dx: "timoma", rec: "RM para caracterização (PET-CT conforme a suspeita) e avaliação pela cirurgia torácica" }, contem: "sugestiva de timoma." },
+    { entrada: { comp: "no mediastino paravertebral (posterior)", aten: "com atenuação de partes moles", tam: 3 }, espera: { rec: "RM (alta probabilidade de origem neural)" } },
+    { entrada: { comp: "no mediastino pré-vascular (anterior)", aten: "com atenuação de partes moles", idade: 55, tam: 7, agress: ["invasão de estruturas adjacentes", "derrame pleural"] },
+      espera: { dx: "neoplasia de comportamento agressivo" }, contem: "Associa-se a invasão de estruturas adjacentes, derrame pleural." },
+    { entrada: { comp: "no mediastino pré-vascular (anterior)", aten: "com atenuação de gordura", tam: 5 }, espera: { rec: "sem necessidade de investigação adicional; ressecção apenas se volumosa e sintomática" } }
+  ]
+});
+
+/* Calculadora própria: nódulo tireoidiano incidental em TC/RM/PET (ACR 2015). Conteúdo escrito a partir da diretriz primária. */
+(globalThis.tutuCalcs ||= []).push({
+  id: "inc-tireoide", titulo: "Nódulo tireoidiano incidental em TC/RM/PET — ACR 2015", aba: "Incidentalomas", grupo: "Cabeça e pescoço", modalidade: "TC/RM/PET",
+  palavras: "tireoide tireoidiano tiroide nodulo incidental incidentaloma pet fdg captacao ultrassom",
+  versao: "Hoang JK et al., JACR 2015",
+  aviso: "Para nódulo tireoidiano achado incidentalmente em TC, RM ou PET de adulto. Não usar para nódulo achado na US (usar TI-RADS), em criança, nem quando há suspeita clínica de doença tireoidiana ou história de irradiação cervical.",
+  secoes: [
+    { id: "p", titulo: "Paciente", campos: [
+      { id: "idade", rotulo: "Idade", tipo: "numero", unidade: "anos" },
+      { id: "limit", rotulo: "Expectativa de vida limitada / comorbidades graves", tipo: "check" }
+    ] },
+    { id: "n", titulo: "Nódulo", campos: [
+      { id: "lado", rotulo: "Localização", tipo: "select", opcoes: [
+        { valor: "", rotulo: "—" }, { valor: "no lobo direito", rotulo: "Lobo D" }, { valor: "no lobo esquerdo", rotulo: "Lobo E" }, { valor: "no istmo", rotulo: "Istmo" }] },
+      { id: "tam", rotulo: "Maior eixo (axial)", tipo: "numero", unidade: "cm", precisao: 1 },
+      { id: "pet", rotulo: "Captação focal de FDG no PET", tipo: "check" },
+      { id: "susp", rotulo: "Achados suspeitos", tipo: "multi", opcoes: [
+        { valor: "sinais de invasão de estruturas adjacentes", rotulo: "Invasão local" },
+        { valor: "linfonodos cervicais de aspecto anormal (componente cístico, calcificações ou realce aumentado)", rotulo: "Linfonodos anormais" }] },
+      { id: "conduta", rotulo: "Incluir recomendação de conduta", tipo: "check" }
+    ] }
+  ],
+  calculos: [
+    { id: "rec", tipo: "regras", regras: [
+      { quando: { campo: "susp", preenchido: true }, resultado: "US de tireoide (achados suspeitos associados)" },
+      { quando: { campo: "limit", igual: true }, resultado: "sem necessidade de avaliação adicional (expectativa de vida limitada ou comorbidades graves)" },
+      { quando: { campo: "pet", igual: true }, resultado: "US de tireoide (nódulo com captação focal de FDG)" },
+      { quando: { todos: [{ campo: "idade", menor: 35 }, { campo: "tam", minimo: 1 }] }, resultado: "US de tireoide" },
+      { quando: { todos: [{ campo: "idade", minimo: 35 }, { campo: "tam", minimo: 1.5 }] }, resultado: "US de tireoide" },
+      { quando: { todos: [{ campo: "idade", preenchido: true }, { campo: "tam", preenchido: true }] }, resultado: "sem necessidade de avaliação adicional" }
+    ] },
+    { id: "cat", rotulo: "ACR", tipo: "regras", regras: [
+      { quando: { campo: "rec", em: ["US de tireoide", "US de tireoide (achados suspeitos associados)", "US de tireoide (nódulo com captação focal de FDG)"] }, resultado: "investigar com US" },
+      { quando: { campo: "rec", preenchido: true }, resultado: "sem investigação" }
+    ] }
+  ],
+  frases: [
+    { modelo: "Nódulo {{lado}} da tireoide, medindo {{tam}} cm." },
+    { modelo: "Nódulo tireoidiano medindo {{tam}} cm.", quando: { nao: { campo: "lado", preenchido: true } } },
+    { modelo: "Apresenta captação focal de FDG.", quando: { campo: "pet", igual: true } },
+    { modelo: "Observam-se {{susp}}." }
+  ],
+  conclusao: [
+    { modelo: "Nódulo tireoidiano incidental com achados suspeitos associados.", quando: { campo: "susp", preenchido: true } },
+    { modelo: "Nódulo tireoidiano incidental com captação focal de FDG.", quando: { todos: [{ campo: "pet", igual: true }, { nao: { campo: "susp", preenchido: true } }] } },
+    { modelo: "Nódulo tireoidiano incidental de {{tam}} cm.", quando: { todos: [{ nao: { campo: "pet", igual: true } }, { nao: { campo: "susp", preenchido: true } }] } },
+    { modelo: "Recomendação (ACR 2015): {{rec}}.", quando: { campo: "conduta", igual: true } }
+  ],
+  resumo: [
+    { titulo: "Quando usar", itens: [
+      "Nódulo tireoidiano achado incidentalmente em TC, RM ou PET de adulto.",
+      "Medir o maior eixo no plano axial. Não há como caracterizar o nódulo por TC/RM: a decisão é por tamanho, idade e achados associados." ] },
+    { titulo: "Algoritmo em três passos", tabela: { cabecalho: ["Passo", "Situação", "Conduta"], linhas: [
+      ["1", "Invasão local ou linfonodos anormais (cístico, calcificado, realce aumentado)", "US"],
+      ["1", "Captação focal de FDG no PET", "US"],
+      ["2", "Expectativa de vida limitada ou comorbidades graves", "Nada"],
+      ["3", "< 35 anos", "≥ 1 cm: US. < 1 cm: nada"],
+      ["3", "≥ 35 anos", "≥ 1,5 cm: US. < 1,5 cm: nada"] ] } },
+    { titulo: "Pegadinhas", itens: [
+      "Captação difusa de FDG costuma ser tireoidite e não entra no algoritmo; a focal é que vale (risco de malignidade relevante).",
+      "Nódulos múltiplos: aplicar o algoritmo ao maior ou ao que tiver achados suspeitos.",
+      "Bócio volumoso com desvio traqueal ou extensão mediastinal é outro problema: descrever o efeito de massa." ] }
+  ],
+  referencias: [
+    "Hoang JK, Langer JE, Middleton WD, et al. Managing incidental thyroid nodules detected on imaging: white paper of the ACR Incidental Thyroid Findings Committee. J Am Coll Radiol. 2015;12(2):143-150."
+  ],
+  casos: [
+    { entrada: { idade: 30, tam: 0.9 }, espera: { rec: "sem necessidade de avaliação adicional", cat: "sem investigação" } },
+    { entrada: { idade: 34, tam: 1 }, espera: { rec: "US de tireoide" } },
+    { entrada: { idade: 35, tam: 1.4, lado: "no lobo direito" }, espera: { rec: "sem necessidade de avaliação adicional" }, contem: "Nódulo no lobo direito da tireoide, medindo 1,4 cm." },
+    { entrada: { idade: 60, tam: 1.5, conduta: true }, espera: { rec: "US de tireoide", cat: "investigar com US" }, contem: "Recomendação (ACR 2015): US de tireoide." },
+    { entrada: { idade: 60, tam: 0.8, pet: true }, espera: { rec: "US de tireoide (nódulo com captação focal de FDG)" } },
+    { entrada: { idade: 80, tam: 2.5, limit: true }, espera: { rec: "sem necessidade de avaliação adicional (expectativa de vida limitada ou comorbidades graves)" } },
+    { entrada: { idade: 50, tam: 0.7, susp: ["sinais de invasão de estruturas adjacentes"] }, espera: { rec: "US de tireoide (achados suspeitos associados)" }, contem: "Observam-se sinais de invasão de estruturas adjacentes." }
+  ]
+});
+
+/* Calculadora própria: pólipo de vesícula biliar incidental (consenso SRU 2022). Conteúdo escrito a partir da diretriz primária. */
+(globalThis.tutuCalcs ||= []).push({
+  id: "inc-vesicula", titulo: "Pólipo de vesícula biliar — SRU 2022", aba: "Incidentalomas", grupo: "Abdome", modalidade: "US",
+  palavras: "vesicula biliar polipo polipoide colesterolose pedunculado sessil incidental seguimento ultrassom",
+  versao: "Kamaya A et al., Radiology 2022",
+  aviso: "Para pólipo de vesícula achado incidentalmente em US de adulto. Não usar em colangite esclerosante primária, paciente sintomático, ou quando há sinais de invasão (lesão suspeita de neoplasia: avaliação oncológica). Barro tumefativo, cálculo aderido e pregas não são pólipos.",
+  secoes: [
+    { id: "p", titulo: "Pólipo", campos: [
+      { id: "num", rotulo: "Número", tipo: "select", opcoes: [
+        { valor: "único", rotulo: "Único" }, { valor: "múltiplos", rotulo: "Múltiplos (usar o maior)" }] },
+      { id: "tam", rotulo: "Maior eixo", tipo: "numero", unidade: "mm" },
+      { id: "morf", rotulo: "Morfologia", tipo: "select", opcoes: [
+        { valor: "", rotulo: "—" },
+        { valor: "pedunculado, com pedículo fino", rotulo: "Pedunculado: bola na parede / pedículo fino" },
+        { valor: "séssil, de base larga", rotulo: "Séssil" },
+        { valor: "pedunculado, com pedículo espesso", rotulo: "Pedunculado com pedículo espesso / base larga" },
+        { valor: "de morfologia indeterminada", rotulo: "Forma incerta (tratar como baixo risco)" }] },
+      { id: "espes", rotulo: "Espessamento parietal focal ≥ 4 mm adjacente", tipo: "check" },
+      { id: "cresc", rotulo: "Crescimento ≥ 4 mm em até 12 meses", tipo: "check" },
+      { id: "invas", rotulo: "Invasão hepática / sinais de neoplasia", tipo: "check" },
+      { id: "conduta", rotulo: "Incluir recomendação de conduta", tipo: "check" }
+    ] }
+  ],
+  calculos: [
+    { id: "cm", tipo: "formula", formula: "tam / 10", entradas: ["tam"], precisao: 1 },
+    { id: "risco", rotulo: "Risco SRU", tipo: "regras", regras: [
+      { quando: { campo: "invas", igual: true }, resultado: "fora do algoritmo" },
+      { quando: { campo: "espes", igual: true }, resultado: "indeterminado" },
+      { quando: { campo: "morf", igual: "pedunculado, com pedículo fino" }, resultado: "extremamente baixo" },
+      { quando: { campo: "morf", preenchido: true }, resultado: "baixo" }
+    ] },
+    { id: "rec", tipo: "regras", regras: [
+      { quando: { campo: "invas", igual: true }, resultado: "lesão suspeita de neoplasia, fora do algoritmo de pólipo incidental: avaliação oncológica e cirúrgica" },
+      { quando: { todos: [{ campo: "risco", igual: "indeterminado" }, { algum: [{ campo: "tam", minimo: 7 }, { campo: "cresc", igual: true }] }] },
+        resultado: "avaliação cirúrgica" },
+      { quando: { campo: "risco", igual: "indeterminado" },
+        resultado: "US em 6, 12, 24 e 36 meses; avaliação cirúrgica se crescer 4 mm ou mais em 12 meses ou atingir 7 mm" },
+      { quando: { campo: "cresc", igual: true }, resultado: "avaliação cirúrgica (crescimento rápido, ≥ 4 mm em até 12 meses)" },
+      { quando: { todos: [{ campo: "risco", preenchido: true }, { campo: "tam", minimo: 15 }] }, resultado: "avaliação cirúrgica" },
+      { quando: { todos: [{ campo: "risco", igual: "extremamente baixo" }, { campo: "tam", minimo: 10 }] },
+        resultado: "US em 6, 12 e 24 meses; avaliação cirúrgica se crescer 4 mm ou mais em 12 meses ou atingir 15 mm" },
+      { quando: { campo: "risco", igual: "extremamente baixo" }, resultado: "sem necessidade de seguimento" },
+      { quando: { todos: [{ campo: "risco", igual: "baixo" }, { campo: "tam", minimo: 10 }] },
+        resultado: "US em 6, 12, 24 e 36 meses (ou avaliação cirúrgica, conforme fatores do paciente); avaliação cirúrgica se crescer 4 mm ou mais em 12 meses ou atingir 15 mm" },
+      { quando: { todos: [{ campo: "risco", igual: "baixo" }, { campo: "tam", minimo: 7 }] },
+        resultado: "US em 12 meses; avaliação cirúrgica se crescer 4 mm ou mais em 12 meses ou atingir 15 mm" },
+      { quando: { campo: "risco", igual: "baixo" }, resultado: "sem necessidade de seguimento" }
+    ] }
+  ],
+  frases: [
+    { modelo: "Imagem polipoide ecogênica, fixa e sem sombra acústica posterior, aderida à parede da vesícula biliar, {{morf}}, medindo {{cm}} cm.", quando: { campo: "num", igual: "único" } },
+    { modelo: "Múltiplas imagens polipoides ecogênicas, fixas e sem sombra acústica posterior, aderidas à parede da vesícula biliar, a maior {{morf}}, medindo {{cm}} cm.", quando: { campo: "num", igual: "múltiplos" } },
+    { modelo: "Associa-se espessamento parietal focal adjacente, de 0,4 cm ou mais.", quando: { campo: "espes", igual: true } },
+    { modelo: "Houve crescimento de 0,4 cm ou mais em relação ao exame anterior, em intervalo de até 12 meses.", quando: { campo: "cresc", igual: true } },
+    { modelo: "Há sinais de extensão ao parênquima hepático adjacente.", quando: { campo: "invas", igual: true } }
+  ],
+  conclusao: [
+    { modelo: "Lesão polipoide da vesícula biliar com sinais de invasão, suspeita para neoplasia.", quando: { campo: "invas", igual: true } },
+    { modelo: "Pólipo da vesícula biliar (SRU 2022: risco {{risco}}).", quando: { todos: [{ campo: "num", igual: "único" }, { nao: { campo: "invas", igual: true } }] } },
+    { modelo: "Pólipos da vesícula biliar (SRU 2022: risco {{risco}}).", quando: { todos: [{ campo: "num", igual: "múltiplos" }, { nao: { campo: "invas", igual: true } }] } },
+    { modelo: "Recomendação (SRU 2022): {{rec}}.", quando: { campo: "conduta", igual: true } }
+  ],
+  resumo: [
+    { titulo: "Definições", itens: [
+      "Pólipo: projeção sólida da mucosa, fixa (não muda com o decúbito) e sem sombra acústica, que não se explica por cálculo, barro, prega ou espessamento parietal.",
+      "Bola na parede: pólipo pedunculado arredondado, quase solto, como uma bola apoiada numa superfície. Pedículo fino raramente é visto diretamente: pode ser inferido por um único vaso fino na base ou pelo pólipo que oscila no lugar.",
+      "Séssil: formação plana ou em cúpula, sem pedículo, com base larga.",
+      "Espessamento focal: ≥ 4 mm adjacente ao pólipo, sem explicação por edema, adenomiomatose, prega ou vesícula pouco distendida." ] },
+    { titulo: "Conduta (tamanho em mm)", tabela: { cabecalho: ["Risco", "Morfologia", "Conduta"], linhas: [
+      ["Extremamente baixo", "Pedunculado: bola na parede ou pedículo fino", "≤ 9: nada. 10–14: US em 6, 12 e 24 meses. ≥ 15: avaliação cirúrgica"],
+      ["Baixo", "Séssil ou pedículo espesso / base larga", "≤ 6: nada. 7–9: US em 12 meses. 10–14: US em 6, 12, 24 e 36 meses ou cirurgia. ≥ 15: avaliação cirúrgica"],
+      ["Indeterminado", "Espessamento parietal focal ≥ 4 mm adjacente", "≤ 6: US em 6, 12, 24 e 36 meses. ≥ 7: avaliação cirúrgica"] ] } },
+    { titulo: "Durante o seguimento", itens: [
+      "Crescimento de até 3 mm faz parte da história natural de pólipos benignos.",
+      "Crescimento ≥ 4 mm em até 12 meses, ou atingir 15 mm (7 mm no risco indeterminado): avaliação cirúrgica.",
+      "Seguimento por no máximo 3 anos: depois disso o rendimento é muito baixo." ] },
+    { titulo: "Pegadinhas", itens: [
+      "Medir o maior eixo e arredondar ao milímetro; as categorias usam mm inteiros.",
+      "Forma incerta: usar a categoria de baixo risco. Fatores geográficos ou genéticos de risco podem subir um pólipo de extremamente baixo para baixo risco.",
+      "Idade, cálculos associados, número de pólipos, vascularização e ecogenicidade não mudam a categoria.",
+      "Barro tumefativo > 10 mm pode imitar pólipo: repetir US em 1–2 meses, US com contraste ou RM.",
+      "Não aplicar em colangite esclerosante primária nem quando houver invasão hepática (encaminhar à oncologia)." ] }
+  ],
+  referencias: [
+    "Kamaya A, Fung C, Szpakowski JL, et al. Management of Incidentally Detected Gallbladder Polyps: Society of Radiologists in Ultrasound Consensus Conference Recommendations. Radiology. 2022;305(2):277-289."
+  ],
+  casos: [
+    { entrada: { tam: 9, morf: "pedunculado, com pedículo fino" }, espera: { risco: "extremamente baixo", rec: "sem necessidade de seguimento" }, contem: "medindo 0,9 cm." },
+    { entrada: { tam: 10, morf: "pedunculado, com pedículo fino" }, espera: { rec: "US em 6, 12 e 24 meses; avaliação cirúrgica se crescer 4 mm ou mais em 12 meses ou atingir 15 mm" } },
+    { entrada: { tam: 15, morf: "pedunculado, com pedículo fino", conduta: true }, espera: { rec: "avaliação cirúrgica" }, contem: "Recomendação (SRU 2022): avaliação cirúrgica." },
+    { entrada: { tam: 6, morf: "séssil, de base larga" }, espera: { risco: "baixo", rec: "sem necessidade de seguimento" } },
+    { entrada: { tam: 7, morf: "séssil, de base larga" }, espera: { rec: "US em 12 meses; avaliação cirúrgica se crescer 4 mm ou mais em 12 meses ou atingir 15 mm" } },
+    { entrada: { tam: 12, morf: "pedunculado, com pedículo espesso", num: "múltiplos" }, espera: { rec: "US em 6, 12, 24 e 36 meses (ou avaliação cirúrgica, conforme fatores do paciente); avaliação cirúrgica se crescer 4 mm ou mais em 12 meses ou atingir 15 mm" }, contem: "Pólipos da vesícula biliar (SRU 2022: risco baixo)." },
+    { entrada: { tam: 6, morf: "séssil, de base larga", espes: true }, espera: { risco: "indeterminado", rec: "US em 6, 12, 24 e 36 meses; avaliação cirúrgica se crescer 4 mm ou mais em 12 meses ou atingir 7 mm" } },
+    { entrada: { tam: 7, morf: "séssil, de base larga", espes: true }, espera: { rec: "avaliação cirúrgica" } },
+    { entrada: { tam: 8, morf: "pedunculado, com pedículo fino", cresc: true }, espera: { rec: "avaliação cirúrgica (crescimento rápido, ≥ 4 mm em até 12 meses)" } },
+    { entrada: { tam: 20, morf: "séssil, de base larga", invas: true }, espera: { risco: "fora do algoritmo" }, contem: "suspeita para neoplasia" }
+  ]
+});
+
+/* Página de consulta própria: limites de tamanho de linfonodos por região (TC/RM) e linfonodos no RECIST 1.1. Conteúdo escrito a partir das publicações primárias. */
+(globalThis.tutuCalcs ||= []).push({
+  id: "linfonodos", titulo: "Linfonodos — limites de tamanho por região e RECIST 1.1", aba: "Plantão", grupo: "Oncologia", modalidade: "TC/RM",
+  palavras: "linfonodo linfonodomegalia adenomegalia tamanho normal menor eixo cervical nivel axilar mediastinal subcarinal retrocrural retroperitoneal paraortico pelvico iliaco obturador inguinal recist alvo oncologia plantao",
+  versao: "RECIST 1.1 (Eisenhauer 2009; Schwartz 2009/2016); limites por região: RCR 2022",
+  aviso: "Tamanho é critério imperfeito: linfonodo pequeno pode ter metástase e linfonodo grande pode ser reacional. Valorize a morfologia e a drenagem do tumor. Limites para adultos.",
+  resumo: [
+    { titulo: "Como medir", itens: [
+      "Use o MENOR eixo no plano axial: a maior medida perpendicular ao maior eixo, no mesmo corte.",
+      "Meça no corte em que o linfonodo é maior; em seguimento, meça o mesmo linfonodo no mesmo plano do exame basal.",
+      "Linfonodos coalescentes ainda separáveis: meça cada um. Conglomerado sem plano de separação: meça como uma lesão (maior eixo do conglomerado e o menor eixo perpendicular).",
+      "No laudo, informe em cm (ex.: \"linfonodo paratraqueal direito com 1,2 cm no menor eixo\")." ] },
+    { titulo: "Limite superior do normal (menor eixo)", tabela: { cabecalho: ["Região", "Limite", "Base"], linhas: [
+      ["Cervical — nível II (jugulodigástrico)", "10 mm (11 mm no estudo original)", "van den Brekel 1990"],
+      ["Cervical — demais níveis", "8–10 mm (10 mm critério usual; 8 mm mais sensível)", "van den Brekel 1990; RCR"],
+      ["Retrofaríngeo", "Medial: qualquer linfonodo visível é anormal. Lateral: ≥ 5–6 mm é suspeito em câncer de cabeça e pescoço", "Sem consenso"],
+      ["Facial", "Normalmente não visível", "RCR"],
+      ["Axilar", "10 mm", "RCR"],
+      ["Mediastinal (geral)", "10 mm", "Glazer 1985"],
+      ["Subcarinal", "12 mm", "Glazer 1985"],
+      ["Paracardíaco (cardiofrênico)", "8 mm", "RCR"],
+      ["Retrocrural", "6 mm", "Callen 1977"],
+      ["Ligamento gastro-hepático / porta hepatis", "8 mm", "Dorfman 1991; RCR"],
+      ["Portocava", "10 mm", "Dorfman 1991"],
+      ["Retroperitoneal: tronco celíaco às artérias renais", "10 mm", "Dorfman 1991; RCR"],
+      ["Retroperitoneal: artérias renais à bifurcação aórtica", "12 mm", "RCR"],
+      ["Ilíaco comum", "9 mm", "Vinnicombe 1995"],
+      ["Ilíaco externo", "10 mm", "Vinnicombe 1995"],
+      ["Ilíaco interno", "7 mm", "Vinnicombe 1995"],
+      ["Obturatório", "8 mm", "Vinnicombe 1995"],
+      ["Inguinal", "10 mm (muitos toleram até 15 mm, pela frequência de linfonodos reacionais)", "Vinnicombe 1995"] ] } },
+    { titulo: "Sinais de malignidade além do tamanho", itens: [
+      "Necrose central: suspeita em qualquer tamanho (especialmente carcinoma epidermoide de cabeça e pescoço).",
+      "Forma arredondada (relação maior/menor eixo < 2) e perda do hilo gorduroso.",
+      "Contornos irregulares, infiltração da gordura adjacente ou de estruturas vizinhas: extensão extranodal.",
+      "Agrupamento de 3 ou mais linfonodos limítrofes na cadeia de drenagem do tumor.",
+      "Realce heterogêneo; calcificação (carcinoma papilífero de tireoide, tumores mucinosos, pós-tratamento) ou componente cístico (papilífero, HPV+).",
+      "Na pelve (próstata, bexiga, colo uterino): critério prático frequente é > 8 mm se redondo e > 10 mm se ovalado.",
+      "Comparar com exames anteriores: crescimento vale mais que qualquer limiar isolado." ] },
+    { titulo: "Linfonodos no RECIST 1.1", tabela: { cabecalho: ["Menor eixo", "Categoria"], linhas: [
+      ["< 10 mm", "Normal (não registrar)"],
+      ["10 a < 15 mm", "Patológico, só como lesão não-alvo"],
+      ["≥ 15 mm", "Patológico, pode ser lesão-alvo"] ] } },
+    { titulo: "Regras RECIST 1.1 para linfonodos", itens: [
+      "Até 5 lesões-alvo no total e até 2 por órgão; todos os linfonodos juntos contam como um órgão (máximo 2 linfonodos-alvo).",
+      "Na soma dos diâmetros entra o MENOR eixo do linfonodo-alvo e o MAIOR eixo das lesões não linfonodais.",
+      "Linfonodo-alvo que diminui para < 10 mm continua sendo medido e somado com o valor real; não zerar.",
+      "Resposta completa: desaparecimento das lesões não linfonodais e todos os linfonodos (alvo e não-alvo) com < 10 mm no menor eixo.",
+      "Resposta parcial: redução ≥ 30% da soma em relação à basal. Progressão: aumento ≥ 20% em relação ao nadir, com aumento absoluto ≥ 5 mm, ou lesão nova.",
+      "Linfonodo normal na basal que se torna patológico no seguimento conta como lesão nova; perto do limite, prefira confirmar no exame seguinte.",
+      "Escolha como alvo linfonodos reprodutíveis e de medida confiável; linfonodo que não pode ser medido de forma reprodutível vai como não-alvo." ] },
+    { titulo: "Pegadinhas", itens: [
+      "Medir o maior eixo de linfonodo e comparar com limite de menor eixo superestima a linfonodomegalia (erro comum no mediastino e no retroperitônio).",
+      "Mediastino com linfonodos 10–15 mm, calcificados ou com hilo gorduroso é comum em doença granulomatosa, sarcoidose, DPOC e insuficiência cardíaca.",
+      "Linfonodos inguinais e axilares reacionais são frequentes; avalie simetria, hilo e espessura cortical (o US resolve melhor).",
+      "Linfonodo retrocrural > 6 mm costuma ser patológico (linfoma, tumores de células germinativas, metástases de abdome superior).",
+      "Mamária interna: normalmente não visível; linfonodo identificável em paciente com câncer de mama deve ser descrito." ] }
+  ],
+  referencias: [
+    "Eisenhauer EA, Therasse P, Bogaerts J, et al. New response evaluation criteria in solid tumours: revised RECIST guideline (version 1.1). Eur J Cancer. 2009;45(2):228-247.",
+    "Schwartz LH, Bogaerts J, Ford R, et al. Evaluation of lymph nodes with RECIST 1.1. Eur J Cancer. 2009;45(2):261-267.",
+    "Schwartz LH, Litière S, de Vries E, et al. RECIST 1.1 — Update and clarification: From the RECIST committee. Eur J Cancer. 2016;62:132-137.",
+    "van den Brekel MW, Stel HV, Castelijns JA, et al. Cervical lymph node metastasis: assessment of radiologic criteria. Radiology. 1990;177(2):379-384.",
+    "Glazer GM, Gross BH, Quint LE, et al. Normal mediastinal lymph nodes: number and size according to American Thoracic Society mapping. AJR Am J Roentgenol. 1985;144(2):261-265.",
+    "Callen PW, Korobkin M, Isherwood I. Computed tomographic evaluation of the retrocrural prevertebral space. AJR Am J Roentgenol. 1977;129(5):907-910.",
+    "Dorfman RE, Alpern MB, Gross BH, Sandler MA. Upper abdominal lymph nodes: criteria for normal size determined with CT. Radiology. 1991;180(2):319-322.",
+    "Vinnicombe SJ, Norman AR, Nicolson V, Husband JE. Normal pelvic lymph nodes: evaluation with CT after bipedal lymphangiography. Radiology. 1995;194(2):349-355.",
+    "The Royal College of Radiologists. Recommendations for cross-sectional imaging in cancer management, second edition: lymph nodes. London: RCR; 2022."
+  ]
+});
+
+/* Calculadora própria: LI-RADS CT/MRI v2018 (observação hepática em paciente de risco para CHC). Conteúdo escrito a partir da diretriz primária do ACR. */
+(globalThis.tutuCalcs ||= []).push({
+  id: "lirads", titulo: "LI-RADS TC/RM v2018 — observação hepática", aba: "Calculadoras", grupo: "Abdome", modalidade: "TC/RM",
+  palavras: "lirads li-rads figado hepatico chc hepatocarcinoma carcinoma hepatocelular cirrose nodulo washout capsula aphe lr5 lr-m tiv",
+  versao: "ACR LI-RADS CT/MRI v2018 (Chernyak V et al., Radiology 2018)",
+  aviso: "Só para paciente com alto risco de CHC (cirrose, hepatite B crônica, CHC atual ou prévio), ≥ 18 anos. Não usar em cirrose por fibrose hepática congênita ou por doença vascular (Budd-Chiari, telangiectasia hemorrágica hereditária, Fontan), nem em lesão com diagnóstico histológico.",
+  secoes: [
+    { id: "o", titulo: "Observação", campos: [
+      { id: "seg", rotulo: "Segmento", tipo: "select", opcoes: [
+        { valor: "no segmento [<>]", rotulo: "—" }, { valor: "no segmento I", rotulo: "I" }, { valor: "no segmento II", rotulo: "II" },
+        { valor: "no segmento III", rotulo: "III" }, { valor: "no segmento IVa", rotulo: "IVa" }, { valor: "no segmento IVb", rotulo: "IVb" },
+        { valor: "no segmento V", rotulo: "V" }, { valor: "no segmento VI", rotulo: "VI" }, { valor: "no segmento VII", rotulo: "VII" },
+        { valor: "no segmento VIII", rotulo: "VIII" }] },
+      { id: "tam", rotulo: "Maior eixo (com cápsula, fora da fase arterial se possível)", tipo: "numero", unidade: "mm" },
+      { id: "cat", rotulo: "Categoria", tipo: "select", opcoes: [
+        { valor: "", rotulo: "Pelo algoritmo (LR-3/4/5)" },
+        { valor: "LR-1", rotulo: "LR-1 (definitivamente benigna)" }, { valor: "LR-2", rotulo: "LR-2 (provavelmente benigna)" },
+        { valor: "LR-M", rotulo: "LR-M (maligna, não específica de CHC)" }, { valor: "LR-TIV", rotulo: "LR-TIV (tumor em veia)" },
+        { valor: "LR-NC", rotulo: "LR-NC (não categorizável)" }] }
+    ] },
+    { id: "m", titulo: "Características maiores", campos: [
+      { id: "aphe", rotulo: "Fase arterial", tipo: "select", mostrarSe: { nao: { campo: "cat", preenchido: true } }, opcoes: [
+        { valor: "", rotulo: "—" },
+        { valor: "hiper-realce arterial não periférico (APHE)", rotulo: "APHE não periférico" },
+        { valor: "ausência de hiper-realce arterial não periférico", rotulo: "Sem APHE (ou APHE em anel → LR-M)" }] },
+      { id: "washout", rotulo: "Washout não periférico (portal/transição)", tipo: "check", mostrarSe: { nao: { campo: "cat", preenchido: true } } },
+      { id: "capsula", rotulo: "Cápsula realçante", tipo: "check", mostrarSe: { nao: { campo: "cat", preenchido: true } } },
+      { id: "cresc", rotulo: "Crescimento limiar (≥ 50% em ≤ 6 meses)", tipo: "check", mostrarSe: { nao: { campo: "cat", preenchido: true } } },
+      { id: "ajuste", rotulo: "Características auxiliares", tipo: "select", mostrarSe: { nao: { campo: "cat", preenchido: true } }, opcoes: [
+        { valor: "", rotulo: "Sem ajuste" },
+        { valor: "favorecendo malignidade", rotulo: "Favorecem malignidade (sobe 1, no máximo LR-4)" },
+        { valor: "favorecendo benignidade", rotulo: "Favorecem benignidade (desce 1)" }] },
+      { id: "lrm", rotulo: "Achados de LR-M", tipo: "multi", mostrarSe: { campo: "cat", igual: "LR-M" }, opcoes: [
+        { valor: "hiper-realce arterial periférico em anel", rotulo: "APHE em anel" },
+        { valor: "washout periférico", rotulo: "Washout periférico" },
+        { valor: "realce central tardio", rotulo: "Realce central tardio" },
+        { valor: "restrição à difusão em alvo", rotulo: "Difusão em alvo" },
+        { valor: "aspecto infiltrativo", rotulo: "Infiltrativa" },
+        { valor: "restrição acentuada à difusão", rotulo: "Restrição acentuada" },
+        { valor: "necrose ou isquemia acentuada", rotulo: "Necrose/isquemia" }] },
+      { id: "veia", rotulo: "Veia acometida (ex.: no ramo direito da veia porta)", tipo: "texto", mostrarSe: { campo: "cat", igual: "LR-TIV" } },
+      { id: "conduta", rotulo: "Incluir recomendação de conduta", tipo: "check" }
+    ] }
+  ],
+  calculos: [
+    { id: "cm", tipo: "formula", formula: "tam / 10", entradas: ["tam"], precisao: 1 },
+    { id: "nmaior", tipo: "formula", formula: "washout + capsula + cresc", entradas: ["washout", "capsula", "cresc"] },
+    { id: "base", tipo: "regras", regras: [
+      { quando: { todos: [{ campo: "aphe", igual: "hiper-realce arterial não periférico (APHE)" }, { campo: "tam", minimo: 20 }, { campo: "nmaior", minimo: 1 }] }, resultado: "LR-5" },
+      { quando: { todos: [{ campo: "aphe", igual: "hiper-realce arterial não periférico (APHE)" }, { campo: "tam", minimo: 10 },
+        { algum: [{ campo: "washout", igual: true }, { campo: "cresc", igual: true }] }] }, resultado: "LR-5" },
+      { quando: { todos: [{ campo: "aphe", igual: "hiper-realce arterial não periférico (APHE)" }, { campo: "tam", minimo: 20 }] }, resultado: "LR-4" },
+      { quando: { todos: [{ campo: "aphe", igual: "hiper-realce arterial não periférico (APHE)" }, { campo: "tam", preenchido: true }, { campo: "nmaior", minimo: 1 }] }, resultado: "LR-4" },
+      { quando: { todos: [{ campo: "aphe", igual: "ausência de hiper-realce arterial não periférico" }, { campo: "tam", preenchido: true }, { campo: "nmaior", minimo: 2 }] }, resultado: "LR-4" },
+      { quando: { todos: [{ campo: "aphe", igual: "ausência de hiper-realce arterial não periférico" }, { campo: "tam", minimo: 20 }, { campo: "nmaior", minimo: 1 }] }, resultado: "LR-4" },
+      { quando: { todos: [{ campo: "aphe", preenchido: true }, { campo: "tam", preenchido: true }] }, resultado: "LR-3" }
+    ] },
+    { id: "lirads", tipo: "regras", regras: [
+      { quando: { todos: [{ campo: "base", igual: "LR-5" }, { campo: "ajuste", igual: "favorecendo benignidade" }] }, resultado: "LR-4" },
+      { quando: { campo: "base", igual: "LR-5" }, resultado: "LR-5" },
+      { quando: { todos: [{ campo: "base", igual: "LR-4" }, { campo: "ajuste", igual: "favorecendo benignidade" }] }, resultado: "LR-3" },
+      { quando: { campo: "base", igual: "LR-4" }, resultado: "LR-4" },
+      { quando: { todos: [{ campo: "base", igual: "LR-3" }, { campo: "ajuste", igual: "favorecendo malignidade" }] }, resultado: "LR-4" },
+      { quando: { todos: [{ campo: "base", igual: "LR-3" }, { campo: "ajuste", igual: "favorecendo benignidade" }] }, resultado: "LR-2" },
+      { quando: { campo: "base", igual: "LR-3" }, resultado: "LR-3" }
+    ] },
+    { id: "cls", rotulo: "LI-RADS", tipo: "regras", regras: [
+      { quando: { campo: "cat", igual: "LR-1" }, resultado: "LR-1" }, { quando: { campo: "cat", igual: "LR-2" }, resultado: "LR-2" },
+      { quando: { campo: "cat", igual: "LR-M" }, resultado: "LR-M" }, { quando: { campo: "cat", igual: "LR-TIV" }, resultado: "LR-TIV" },
+      { quando: { campo: "cat", igual: "LR-NC" }, resultado: "LR-NC" },
+      { quando: { campo: "lirads", igual: "LR-5" }, resultado: "LR-5" }, { quando: { campo: "lirads", igual: "LR-4" }, resultado: "LR-4" },
+      { quando: { campo: "lirads", igual: "LR-3" }, resultado: "LR-3" }, { quando: { campo: "lirads", igual: "LR-2" }, resultado: "LR-2" }
+    ] },
+    { id: "sig", tipo: "regras", regras: [
+      { quando: { campo: "cls", igual: "LR-1" }, resultado: "definitivamente benigna" },
+      { quando: { campo: "cls", igual: "LR-2" }, resultado: "provavelmente benigna" },
+      { quando: { campo: "cls", igual: "LR-3" }, resultado: "probabilidade intermediária de malignidade" },
+      { quando: { campo: "cls", igual: "LR-4" }, resultado: "provavelmente carcinoma hepatocelular" },
+      { quando: { campo: "cls", igual: "LR-5" }, resultado: "definitivamente carcinoma hepatocelular" },
+      { quando: { campo: "cls", igual: "LR-M" }, resultado: "provável ou definitivamente maligna, não específica para carcinoma hepatocelular" },
+      { quando: { campo: "cls", igual: "LR-TIV" }, resultado: "tumor em veia" },
+      { quando: { campo: "cls", igual: "LR-NC" }, resultado: "não categorizável por degradação ou omissão de imagens" }
+    ] },
+    { id: "rec", tipo: "regras", regras: [
+      { quando: { campo: "cls", igual: "LR-1" }, resultado: "retorno ao rastreamento em 6 meses" },
+      { quando: { campo: "cls", igual: "LR-2" }, resultado: "retorno ao rastreamento em 6 meses; considerar repetir exame diagnóstico em até 6 meses" },
+      { quando: { campo: "cls", igual: "LR-3" }, resultado: "repetir ou realizar outro exame diagnóstico (TC ou RM) em 3 a 6 meses" },
+      { quando: { campo: "cls", igual: "LR-4" }, resultado: "discussão multidisciplinar para investigação individualizada, que pode incluir biópsia ou repetir/realizar outro exame diagnóstico em até 3 meses" },
+      { quando: { campo: "cls", igual: "LR-5" }, resultado: "discussão multidisciplinar para definição terapêutica (diagnóstico de CHC estabelecido por imagem, sem necessidade de biópsia)" },
+      { quando: { campo: "cls", igual: "LR-M" }, resultado: "discussão multidisciplinar para investigação individualizada, frequentemente com biópsia" },
+      { quando: { campo: "cls", igual: "LR-TIV" }, resultado: "discussão multidisciplinar para investigação individualizada, que pode incluir biópsia" },
+      { quando: { campo: "cls", igual: "LR-NC" }, resultado: "repetir ou realizar outro exame diagnóstico em até 3 meses" }
+    ] }
+  ],
+  frases: [
+    { modelo: "Observação hepática {{seg}}, medindo {{cm}} cm." },
+    { modelo: "Na fase arterial, apresenta {{aphe}}." },
+    { modelo: "Apresenta washout não periférico na fase portal ou de transição.", quando: { campo: "washout", igual: true } },
+    { modelo: "Apresenta cápsula realçante.", quando: { campo: "capsula", igual: true } },
+    { modelo: "Houve crescimento limiar em relação ao exame anterior (aumento de 50% ou mais em até 6 meses).", quando: { campo: "cresc", igual: true } },
+    { modelo: "Há características auxiliares {{ajuste}}." },
+    { modelo: "Apresenta características que sugerem malignidade não específica para carcinoma hepatocelular: {{lrm}}." },
+    { modelo: "Há tecido com realce {{veia}}, compatível com tumor em veia." }
+  ],
+  conclusao: [
+    { modelo: "Observação hepática {{seg}}, {{sig}} (LI-RADS {{cls}})." },
+    { modelo: "Recomendação (LI-RADS v2018): {{rec}}.", quando: { campo: "conduta", igual: true } }
+  ],
+  resumo: [
+    { titulo: "Quando usar", itens: [
+      "Paciente ≥ 18 anos com alto risco de CHC: cirrose, hepatite B crônica (mesmo sem cirrose) ou CHC atual/prévio (inclusive candidato ou receptor de transplante).",
+      "Não usar: cirrose por fibrose hepática congênita ou por doença vascular (Budd-Chiari, telangiectasia hemorrágica hereditária, fígado de Fontan), menores de 18 anos e lesão já com diagnóstico histológico.",
+      "Antes do algoritmo: se não categorizável → LR-NC; tumor em veia → LR-TIV; definitivamente benigna → LR-1; provavelmente benigna → LR-2; maligna mas não típica de CHC → LR-M." ] },
+    { titulo: "Características maiores (definições)", itens: [
+      "APHE não periférico: realce arterial que não é em anel, maior que o do fígado, em toda ou parte da lesão. APHE em anel (periférico) é característica de LR-M.",
+      "Washout não periférico: redução de realce, não periférica, em relação ao fígado na fase portal ou de transição (na RM com hepatoespecífico, só portal).",
+      "Cápsula realçante: borda lisa e uniforme, mais espessa e mais conspícua que as fibroses, com realce na portal, transição ou tardia.",
+      "Crescimento limiar: aumento ≥ 50% do tamanho em ≤ 6 meses (lesão nova ≥ 10 mm não entra mais como crescimento limiar em v2018).",
+      "Medida: maior eixo externo-externo, incluindo a cápsula, na fase ou sequência em que as margens estejam mais nítidas (evitar fase arterial e difusão se possível)." ] },
+    { titulo: "Tabela diagnóstica (v2018)", tabela: { cabecalho: ["Características adicionais*", "Sem APHE < 20 mm", "Sem APHE ≥ 20 mm", "APHE < 10 mm", "APHE 10–19 mm", "APHE ≥ 20 mm"], linhas: [
+      ["Nenhuma", "LR-3", "LR-3", "LR-3", "LR-3", "LR-4"],
+      ["Uma", "LR-3", "LR-4", "LR-4", "LR-4 se só cápsula; LR-5 se washout ou crescimento", "LR-5"],
+      ["Duas ou mais", "LR-4", "LR-4", "LR-4", "LR-5", "LR-5"] ] } },
+    { titulo: "Categorias e conduta", tabela: { cabecalho: ["Categoria", "Significado", "Conduta"], linhas: [
+      ["LR-NC", "Não categorizável", "Repetir ou outro exame em ≤ 3 meses"],
+      ["LR-1", "Definitivamente benigna", "Retorno ao rastreamento em 6 meses"],
+      ["LR-2", "Provavelmente benigna", "Rastreamento em 6 meses; considerar repetir diagnóstico em ≤ 6 meses"],
+      ["LR-3", "Probabilidade intermediária", "Repetir ou outro exame em 3–6 meses"],
+      ["LR-4", "Provavelmente CHC", "Discussão multidisciplinar; biópsia ou repetir em ≤ 3 meses"],
+      ["LR-5", "Definitivamente CHC", "Discussão multidisciplinar para tratamento; biópsia dispensável"],
+      ["LR-M", "Maligna, não específica de CHC", "Discussão multidisciplinar; biópsia frequente"],
+      ["LR-TIV", "Tumor em veia", "Discussão multidisciplinar; pode incluir biópsia"] ] } },
+    { titulo: "Pegadinhas de plantão", itens: [
+      "*Características adicionais = washout não periférico, cápsula realçante e crescimento limiar (o APHE já define a coluna).",
+      "Características auxiliares ajustam no máximo uma categoria: para cima só até LR-4 (nunca criam LR-5), para baixo sem limite de LR-4 a LR-2.",
+      "Na dúvida entre duas categorias, escolher a de menor certeza (desempate conservador).",
+      "LR-5 exige ≥ 10 mm: APHE com washout < 10 mm é LR-4.",
+      "LR-M inclui CHC atípico, colangiocarcinoma e tumor misto; não é sinônimo de não-CHC.",
+      "Tecido realçante na veia é LR-TIV mesmo sem massa parenquimatosa evidente; trombo brando (sem realce) não é TIV." ] }
+  ],
+  referencias: [
+    "Chernyak V, Fowler KJ, Kamaya A, et al. Liver Imaging Reporting and Data System (LI-RADS) Version 2018: Imaging of Hepatocellular Carcinoma in At-Risk Patients. Radiology. 2018;289(3):816-830.",
+    "American College of Radiology. CT/MRI LI-RADS v2018 Core. Reston, VA: American College of Radiology; 2018."
+  ],
+  casos: [
+    { entrada: { aphe: "hiper-realce arterial não periférico (APHE)", tam: 25, washout: true }, espera: { lirads: "LR-5", cls: "LR-5" } },
+    { entrada: { aphe: "hiper-realce arterial não periférico (APHE)", tam: 25 }, espera: { cls: "LR-4" } },
+    { entrada: { aphe: "hiper-realce arterial não periférico (APHE)", tam: 15, capsula: true }, espera: { cls: "LR-4" } },
+    { entrada: { aphe: "hiper-realce arterial não periférico (APHE)", tam: 10, washout: true }, espera: { cls: "LR-5" } },
+    { entrada: { aphe: "hiper-realce arterial não periférico (APHE)", tam: 15, cresc: true }, espera: { cls: "LR-5" } },
+    { entrada: { aphe: "hiper-realce arterial não periférico (APHE)", tam: 9, washout: true, capsula: true }, espera: { cls: "LR-4" } },
+    { entrada: { aphe: "hiper-realce arterial não periférico (APHE)", tam: 15 }, espera: { cls: "LR-3" } },
+    { entrada: { aphe: "ausência de hiper-realce arterial não periférico", tam: 15, washout: true }, espera: { cls: "LR-3" } },
+    { entrada: { aphe: "ausência de hiper-realce arterial não periférico", tam: 15, washout: true, capsula: true }, espera: { cls: "LR-4" } },
+    { entrada: { aphe: "ausência de hiper-realce arterial não periférico", tam: 20, capsula: true }, espera: { cls: "LR-4" } },
+    { entrada: { aphe: "hiper-realce arterial não periférico (APHE)", tam: 30, washout: true, ajuste: "favorecendo benignidade" }, espera: { cls: "LR-4" } },
+    { entrada: { aphe: "hiper-realce arterial não periférico (APHE)", tam: 30, ajuste: "favorecendo malignidade" }, espera: { cls: "LR-4" } },
+    { entrada: { aphe: "ausência de hiper-realce arterial não periférico", tam: 12, ajuste: "favorecendo benignidade" }, espera: { cls: "LR-2" } },
+    { entrada: { seg: "no segmento VII", aphe: "hiper-realce arterial não periférico (APHE)", tam: 32, washout: true, capsula: true, conduta: true }, espera: { cls: "LR-5" },
+      contem: "Observação hepática no segmento VII, definitivamente carcinoma hepatocelular (LI-RADS LR-5)." },
+    { entrada: { cat: "LR-M", tam: 40, lrm: ["hiper-realce arterial periférico em anel", "realce central tardio"], aphe: "hiper-realce arterial não periférico (APHE)", washout: true }, espera: { cls: "LR-M", lirads: "" },
+      contem: "hiper-realce arterial periférico em anel, realce central tardio", naoContem: "washout não periférico" },
+    { entrada: { cat: "LR-TIV", veia: "no ramo direito da veia porta", conduta: true }, espera: { cls: "LR-TIV" }, contem: "compatível com tumor em veia" }
+  ]
+});
+
+/* Calculadora própria: Lung-RADS v2022 (rastreamento de câncer de pulmão por TC de baixa dose). Conteúdo escrito a partir da diretriz primária (ACR). */
+(globalThis.tutuCalcs ||= []).push({
+  id: "lungrads", titulo: "Lung-RADS v2022 — rastreamento de câncer de pulmão", aba: "Calculadoras", grupo: "Tórax", modalidade: "TC",
+  palavras: "lung rads rastreamento cancer pulmao tcbd baixa dose nodulo solido subsolido vidro fosco endobronquico cisto atipico tabagista",
+  versao: "ACR Lung-RADS v2022 (Christensen J et al., 2024)",
+  aviso: "Só para TC de baixa dose de rastreamento de câncer de pulmão. Não usar em nódulo incidental (Fleischner), estadiamento ou seguimento de câncer conhecido, nem em TC diagnóstica por sintomas. Classifique pelo nódulo mais suspeito.",
+  secoes: [
+    { id: "e", titulo: "Exame", campos: [
+      { id: "cat0", rotulo: "Exame incompleto (categoria 0)", tipo: "check" },
+      { id: "motivo0", rotulo: "Motivo", tipo: "select", mostrarSe: { campo: "cat0", igual: true }, opcoes: [
+        { valor: "", rotulo: "—" },
+        { valor: "exame anterior ainda não disponível para comparação", rotulo: "Comparação pendente" },
+        { valor: "parte dos pulmões não avaliável", rotulo: "Pulmão não avaliável" },
+        { valor: "achados sugestivos de processo inflamatório ou infeccioso", rotulo: "Inflamatório/infeccioso" }] },
+      { id: "tipo", rotulo: "Achado mais suspeito", tipo: "select", mostrarSe: { nao: { campo: "cat0", igual: true } }, opcoes: [
+        { valor: "", rotulo: "—" },
+        { valor: "nenhum", rotulo: "Sem nódulos" },
+        { valor: "benigno", rotulo: "Calcificação benigna ou gordura" },
+        { valor: "sólido", rotulo: "Sólido" },
+        { valor: "parcialmente sólido", rotulo: "Parcialmente sólido" },
+        { valor: "em vidro fosco", rotulo: "Vidro fosco puro" },
+        { valor: "justapleural", rotulo: "Justapleural/perifissural típico" },
+        { valor: "endobrônquico", rotulo: "Via aérea (endobrônquico)" },
+        { valor: "cisto", rotulo: "Cisto atípico" }] },
+      { id: "local", rotulo: "Localização", tipo: "select", mostrarSe: { campo: "tipo", em: ["benigno", "sólido", "parcialmente sólido", "em vidro fosco", "justapleural", "endobrônquico", "cisto"] }, opcoes: [
+        { valor: "", rotulo: "—" }, { valor: "no lobo superior direito", rotulo: "LSD" }, { valor: "no lobo médio", rotulo: "LM" },
+        { valor: "no lobo inferior direito", rotulo: "LID" }, { valor: "no lobo superior esquerdo", rotulo: "LSE" },
+        { valor: "na língula", rotulo: "Língula" }, { valor: "no lobo inferior esquerdo", rotulo: "LIE" }] }
+    ] },
+    { id: "n", titulo: "Nódulo", campos: [
+      { id: "situacao", rotulo: "Situação", tipo: "select", mostrarSe: { campo: "tipo", em: ["sólido", "parcialmente sólido", "em vidro fosco", "justapleural"] }, opcoes: [
+        { valor: "", rotulo: "—" },
+        { valor: "basal", rotulo: "Basal (1º rastreamento)" },
+        { valor: "novo", rotulo: "Novo" },
+        { valor: "crescendo", rotulo: "Crescendo (> 1,5 mm em 12 meses)" },
+        { valor: "lento", rotulo: "Crescimento lento em vários exames" },
+        { valor: "estável", rotulo: "Estável ou menor" }] },
+      { id: "catAnt", rotulo: "Categoria que motivou o controle", tipo: "select",
+        mostrarSe: { todos: [{ campo: "situacao", igual: "estável" }, { campo: "tipo", em: ["sólido", "parcialmente sólido", "justapleural"] }] }, opcoes: [
+        { valor: "", rotulo: "—" },
+        { valor: "2", rotulo: "2 (controle anual)" },
+        { valor: "3", rotulo: "3 (controle de 6 meses)" },
+        { valor: "4A", rotulo: "4A (controle de 3 meses)" },
+        { valor: "4B", rotulo: "4B com investigação benigna" }] },
+      { id: "maior", rotulo: "Maior eixo", tipo: "numero", unidade: "mm", mostrarSe: { campo: "tipo", em: ["sólido", "parcialmente sólido", "em vidro fosco", "justapleural", "cisto"] } },
+      { id: "menor", rotulo: "Eixo perpendicular", tipo: "numero", unidade: "mm", mostrarSe: { campo: "tipo", em: ["sólido", "parcialmente sólido", "em vidro fosco", "justapleural", "cisto"] } },
+      { id: "solido", rotulo: "Componente sólido (diâmetro médio)", tipo: "numero", unidade: "mm", mostrarSe: { campo: "tipo", igual: "parcialmente sólido" } },
+      { id: "nivel", rotulo: "Nível na via aérea", tipo: "select", mostrarSe: { campo: "tipo", igual: "endobrônquico" }, opcoes: [
+        { valor: "", rotulo: "—" },
+        { valor: "em brônquio subsegmentar", rotulo: "Subsegmentar" },
+        { valor: "em brônquio segmentar ou mais proximal", rotulo: "Segmentar ou mais proximal" }] },
+      { id: "sitVA", rotulo: "Situação (via aérea)", tipo: "select", mostrarSe: { campo: "tipo", igual: "endobrônquico" }, opcoes: [
+        { valor: "", rotulo: "—" },
+        { valor: "identificado no exame atual (basal ou novo)", rotulo: "Basal ou novo" },
+        { valor: "persistente (estável ou maior) no controle de 3 meses", rotulo: "Persistente no controle de 3 meses" }] },
+      { id: "cisto", rotulo: "Cisto atípico (achado mais avançado)", tipo: "select", mostrarSe: { campo: "tipo", igual: "cisto" }, opcoes: [
+        { valor: "", rotulo: "—" },
+        { valor: "cisto multiloculado com aumento das loculações ou opacidade nova ou maior (nodular, em vidro fosco ou consolidação)", rotulo: "4B: multiloculado com mais loculações ou opacidade nova/maior" },
+        { valor: "cisto multiloculado com crescimento (diâmetro médio)", rotulo: "4B: multiloculado crescendo" },
+        { valor: "cisto de parede espessa com aumento da espessura parietal ou da nodularidade", rotulo: "4B: parede espessa com aumento da parede/nodularidade" },
+        { valor: "cisto que se tornou multiloculado", rotulo: "4A: cisto que se tornou multiloculado" },
+        { valor: "cisto multiloculado no exame basal", rotulo: "4A: multiloculado no basal" },
+        { valor: "cisto de parede espessa (2 mm ou mais)", rotulo: "4A: parede espessa (≥ 2 mm)" },
+        { valor: "cisto de parede espessa com crescimento do componente cístico", rotulo: "3: parede espessa com componente cístico crescendo" }] }
+    ] },
+    { id: "m", titulo: "Modificadores e conduta", campos: [
+      { id: "x4", rotulo: "Achados adicionais que aumentam a suspeição (4X)", tipo: "check", mostrarSe: { nao: { campo: "cat0", igual: true } } },
+      { id: "x4txt", rotulo: "Quais (espiculação, linfonodomegalia, vidro fosco que dobrou em 1 ano…)", tipo: "texto", mostrarSe: { campo: "x4", igual: true } },
+      { id: "s", rotulo: "Achado significativo não relacionado a câncer de pulmão (S)", tipo: "check" },
+      { id: "stxt", rotulo: "Qual (enfisema, calcificação coronariana, massa extrapulmonar…)", tipo: "texto", mostrarSe: { campo: "s", igual: true } },
+      { id: "conduta", rotulo: "Incluir recomendação de conduta", tipo: "check" }
+    ] }
+  ],
+  calculos: [
+    { id: "media", tipo: "formula", formula: "round((maior + menor) / 2, 1)", entradas: ["maior", "menor"], precisao: 1, rotulo: "Diâmetro médio (mm)" },
+    { id: "cmMaior", tipo: "formula", formula: "maior / 10", entradas: ["maior"], precisao: 2 },
+    { id: "cmMenor", tipo: "formula", formula: "menor / 10", entradas: ["menor"], precisao: 2 },
+    { id: "sit", tipo: "regras", regras: [
+      { quando: { campo: "situacao", igual: "basal" }, resultado: "identificado no exame basal" },
+      { quando: { campo: "situacao", igual: "novo" }, resultado: "novo em relação ao exame anterior" },
+      { quando: { campo: "situacao", igual: "crescendo" }, resultado: "com crescimento em relação ao exame anterior" },
+      { quando: { campo: "situacao", igual: "lento" }, resultado: "com crescimento lento ao longo de exames sucessivos" },
+      { quando: { campo: "situacao", igual: "estável" }, resultado: "estável ou menor em relação ao exame anterior" }
+    ] },
+    { id: "base", tipo: "regras", regras: [
+      { quando: { campo: "cat0", igual: true }, resultado: "0" },
+      { quando: { campo: "tipo", em: ["nenhum", "benigno"] }, resultado: "1" },
+      { quando: { todos: [{ campo: "tipo", igual: "justapleural" }, { campo: "media", menor: 10 }] }, resultado: "2" },
+      { quando: { todos: [{ campo: "tipo", igual: "endobrônquico" }, { campo: "nivel", igual: "em brônquio subsegmentar" }] }, resultado: "2" },
+      { quando: { todos: [{ campo: "tipo", igual: "endobrônquico" }, { campo: "nivel", igual: "em brônquio segmentar ou mais proximal" },
+        { campo: "sitVA", igual: "persistente (estável ou maior) no controle de 3 meses" }] }, resultado: "4B" },
+      { quando: { todos: [{ campo: "tipo", igual: "endobrônquico" }, { campo: "nivel", igual: "em brônquio segmentar ou mais proximal" }] }, resultado: "4A" },
+      { quando: { campo: "cisto", em: ["cisto multiloculado com aumento das loculações ou opacidade nova ou maior (nodular, em vidro fosco ou consolidação)",
+        "cisto multiloculado com crescimento (diâmetro médio)", "cisto de parede espessa com aumento da espessura parietal ou da nodularidade"] }, resultado: "4B" },
+      { quando: { campo: "cisto", em: ["cisto que se tornou multiloculado", "cisto multiloculado no exame basal", "cisto de parede espessa (2 mm ou mais)"] }, resultado: "4A" },
+      { quando: { campo: "cisto", igual: "cisto de parede espessa com crescimento do componente cístico" }, resultado: "3" },
+      // Manejo escalonado: lesão estável ou menor no controle.
+      { quando: { todos: [{ campo: "situacao", igual: "estável" }, { campo: "catAnt", igual: "4A" }] }, resultado: "3" },
+      { quando: { todos: [{ campo: "situacao", igual: "estável" }, { campo: "catAnt", em: ["2", "3", "4B"] }] }, resultado: "2" },
+      { quando: { todos: [{ campo: "situacao", igual: "lento" }, { campo: "tipo", em: ["sólido", "parcialmente sólido", "justapleural"] }] }, resultado: "4B" },
+      // Sólido (inclui justapleural ≥ 10 mm).
+      { quando: { todos: [{ campo: "tipo", em: ["sólido", "justapleural"] }, { campo: "situacao", igual: "basal" }, { campo: "media", minimo: 15 }] }, resultado: "4B" },
+      { quando: { todos: [{ campo: "tipo", em: ["sólido", "justapleural"] }, { campo: "situacao", igual: "basal" }, { campo: "media", minimo: 8 }] }, resultado: "4A" },
+      { quando: { todos: [{ campo: "tipo", em: ["sólido", "justapleural"] }, { campo: "situacao", igual: "basal" }, { campo: "media", minimo: 6 }] }, resultado: "3" },
+      { quando: { todos: [{ campo: "tipo", em: ["sólido", "justapleural"] }, { campo: "situacao", igual: "basal" }, { campo: "media", menor: 6 }] }, resultado: "2" },
+      { quando: { todos: [{ campo: "tipo", em: ["sólido", "justapleural"] }, { campo: "situacao", igual: "novo" }, { campo: "media", minimo: 8 }] }, resultado: "4B" },
+      { quando: { todos: [{ campo: "tipo", em: ["sólido", "justapleural"] }, { campo: "situacao", igual: "novo" }, { campo: "media", minimo: 6 }] }, resultado: "4A" },
+      { quando: { todos: [{ campo: "tipo", em: ["sólido", "justapleural"] }, { campo: "situacao", igual: "novo" }, { campo: "media", minimo: 4 }] }, resultado: "3" },
+      { quando: { todos: [{ campo: "tipo", em: ["sólido", "justapleural"] }, { campo: "situacao", igual: "novo" }, { campo: "media", menor: 4 }] }, resultado: "2" },
+      { quando: { todos: [{ campo: "tipo", em: ["sólido", "justapleural"] }, { campo: "situacao", igual: "crescendo" }, { campo: "media", minimo: 8 }] }, resultado: "4B" },
+      { quando: { todos: [{ campo: "tipo", em: ["sólido", "justapleural"] }, { campo: "situacao", igual: "crescendo" }, { campo: "media", menor: 8 }] }, resultado: "4A" },
+      // Parcialmente sólido.
+      { quando: { todos: [{ campo: "tipo", igual: "parcialmente sólido" }, { campo: "situacao", igual: "basal" }, { campo: "solido", minimo: 8 }] }, resultado: "4B" },
+      { quando: { todos: [{ campo: "tipo", igual: "parcialmente sólido" }, { campo: "situacao", igual: "basal" }, { campo: "solido", minimo: 6 }] }, resultado: "4A" },
+      { quando: { todos: [{ campo: "tipo", igual: "parcialmente sólido" }, { campo: "situacao", igual: "basal" }, { campo: "media", minimo: 6 }] }, resultado: "3" },
+      { quando: { todos: [{ campo: "tipo", igual: "parcialmente sólido" }, { campo: "situacao", igual: "basal" }, { campo: "media", menor: 6 }] }, resultado: "2" },
+      { quando: { todos: [{ campo: "tipo", igual: "parcialmente sólido" }, { campo: "situacao", em: ["novo", "crescendo"] }, { campo: "solido", minimo: 4 }] }, resultado: "4B" },
+      { quando: { todos: [{ campo: "tipo", igual: "parcialmente sólido" }, { campo: "situacao", igual: "novo" }, { campo: "media", menor: 6 }] }, resultado: "3" },
+      { quando: { todos: [{ campo: "tipo", igual: "parcialmente sólido" }, { campo: "situacao", em: ["novo", "crescendo"] }, { campo: "media", minimo: 6 }] }, resultado: "4A" },
+      { quando: { todos: [{ campo: "tipo", igual: "parcialmente sólido" }, { campo: "situacao", igual: "crescendo" }, { campo: "media", menor: 6 }] }, resultado: "4A" },
+      // Vidro fosco puro.
+      { quando: { todos: [{ campo: "tipo", igual: "em vidro fosco" }, { campo: "situacao", em: ["basal", "novo", "crescendo"] }, { campo: "media", minimo: 30 }] }, resultado: "3" },
+      { quando: { todos: [{ campo: "tipo", igual: "em vidro fosco" }, { campo: "situacao", preenchido: true }, { campo: "media", minimo: 0 }] }, resultado: "2" }
+    ] },
+    { id: "cat", rotulo: "Lung-RADS", tipo: "regras", regras: [
+      { quando: { todos: [{ campo: "x4", igual: true }, { campo: "base", em: ["3", "4A", "4B"] }] }, resultado: "4X" },
+      { quando: { campo: "base", igual: "0" }, resultado: "0" }, { quando: { campo: "base", igual: "1" }, resultado: "1" },
+      { quando: { campo: "base", igual: "2" }, resultado: "2" }, { quando: { campo: "base", igual: "3" }, resultado: "3" },
+      { quando: { campo: "base", igual: "4A" }, resultado: "4A" }, { quando: { campo: "base", igual: "4B" }, resultado: "4B" }
+    ] },
+    { id: "rot", tipo: "regras", regras: [
+      { quando: { todos: [{ campo: "s", igual: true }, { campo: "cat", igual: "0" }] }, resultado: "0S" },
+      { quando: { todos: [{ campo: "s", igual: true }, { campo: "cat", igual: "1" }] }, resultado: "1S" },
+      { quando: { todos: [{ campo: "s", igual: true }, { campo: "cat", igual: "2" }] }, resultado: "2S" },
+      { quando: { todos: [{ campo: "s", igual: true }, { campo: "cat", igual: "3" }] }, resultado: "3S" },
+      { quando: { todos: [{ campo: "s", igual: true }, { campo: "cat", igual: "4A" }] }, resultado: "4AS" },
+      { quando: { todos: [{ campo: "s", igual: true }, { campo: "cat", igual: "4B" }] }, resultado: "4BS" },
+      { quando: { todos: [{ campo: "s", igual: true }, { campo: "cat", igual: "4X" }] }, resultado: "4XS" },
+      { quando: { campo: "cat", igual: "0" }, resultado: "0" }, { quando: { campo: "cat", igual: "1" }, resultado: "1" },
+      { quando: { campo: "cat", igual: "2" }, resultado: "2" }, { quando: { campo: "cat", igual: "3" }, resultado: "3" },
+      { quando: { campo: "cat", igual: "4A" }, resultado: "4A" }, { quando: { campo: "cat", igual: "4B" }, resultado: "4B" },
+      { quando: { campo: "cat", igual: "4X" }, resultado: "4X" }
+    ] },
+    { id: "desc", tipo: "regras", regras: [
+      { quando: { campo: "cat", igual: "0" }, resultado: "Rastreamento de câncer de pulmão incompleto" },
+      { quando: { campo: "cat", igual: "1" }, resultado: "Rastreamento de câncer de pulmão negativo" },
+      { quando: { campo: "cat", igual: "2" }, resultado: "Achado pulmonar de aspecto ou comportamento benigno" },
+      { quando: { campo: "cat", igual: "3" }, resultado: "Achado pulmonar provavelmente benigno" },
+      { quando: { campo: "cat", igual: "4A" }, resultado: "Achado pulmonar suspeito" },
+      { quando: { campo: "cat", igual: "4B" }, resultado: "Achado pulmonar muito suspeito" },
+      { quando: { campo: "cat", igual: "4X" }, resultado: "Achado pulmonar muito suspeito, com características adicionais de malignidade" }
+    ] },
+    { id: "rec", tipo: "regras", regras: [
+      { quando: { todos: [{ campo: "cat", igual: "0" }, { campo: "motivo0", igual: "achados sugestivos de processo inflamatório ou infeccioso" }] },
+        resultado: "TC de baixa dose de controle em 1 a 3 meses" },
+      { quando: { todos: [{ campo: "cat", igual: "0" }, { campo: "motivo0", igual: "exame anterior ainda não disponível para comparação" }] },
+        resultado: "comparação com o exame anterior assim que disponível, com reclassificação" },
+      { quando: { campo: "cat", igual: "0" }, resultado: "complementação com nova TC de baixa dose de rastreamento" },
+      { quando: { campo: "cat", em: ["1", "2"] }, resultado: "manter o rastreamento com TC de baixa dose em 12 meses" },
+      { quando: { campo: "cat", igual: "3" }, resultado: "TC de baixa dose em 6 meses" },
+      { quando: { todos: [{ campo: "cat", igual: "4A" }, { campo: "tipo", em: ["sólido", "justapleural"] }, { campo: "media", minimo: 8 }] },
+        resultado: "TC de baixa dose em 3 meses; PET-CT pode ser considerado, pois há nódulo sólido de 8 mm ou mais" },
+      { quando: { todos: [{ campo: "cat", igual: "4A" }, { campo: "tipo", igual: "endobrônquico" }] },
+        resultado: "TC de baixa dose em 3 meses; se persistir, o achado passa a 4B e a broncoscopia está indicada" },
+      { quando: { campo: "cat", igual: "4A" }, resultado: "TC de baixa dose em 3 meses" },
+      { quando: { todos: [{ campo: "cat", igual: "4B" }, { campo: "tipo", igual: "endobrônquico" }] },
+        resultado: "broncoscopia e avaliação clínica especializada" },
+      { quando: { campo: "cat", em: ["4B", "4X"] },
+        resultado: "TC de tórax diagnóstica com ou sem contraste; PET-CT pode ser considerado se houver nódulo ou componente sólido de 8 mm ou mais; amostragem tecidual e/ou encaminhamento para avaliação clínica, conforme a probabilidade de malignidade e a preferência do paciente" }
+    ] }
+  ],
+  frases: [
+    { modelo: "Exame classificado como incompleto: {{motivo0}}." },
+    { modelo: "Não há nódulos pulmonares.", quando: { campo: "tipo", igual: "nenhum" } },
+    { modelo: "Nódulo pulmonar {{local}} com características de benignidade (calcificação de padrão benigno ou conteúdo gorduroso).", quando: { campo: "tipo", igual: "benigno" } },
+    { modelo: "Nódulo {{tipo}} {{local}}, medindo {{cmMaior}} x {{cmMenor}} cm (diâmetro médio de {{media}} mm), {{sit}}.",
+      quando: { campo: "tipo", em: ["sólido", "parcialmente sólido", "em vidro fosco"] } },
+    { modelo: "Nódulo justapleural sólido {{local}}, de contornos lisos e formato oval, lentiforme ou triangular, medindo {{cmMaior}} x {{cmMenor}} cm (diâmetro médio de {{media}} mm), {{sit}}.",
+      quando: { campo: "tipo", igual: "justapleural" } },
+    { modelo: "Nódulo {{tipo}} medindo {{cmMaior}} x {{cmMenor}} cm (diâmetro médio de {{media}} mm), {{sit}}.",
+      quando: { todos: [{ campo: "tipo", em: ["sólido", "parcialmente sólido", "em vidro fosco", "justapleural"] }, { nao: { campo: "local", preenchido: true } }] } },
+    { modelo: "Componente sólido com diâmetro médio de {{solido}} mm." },
+    { modelo: "Nódulo endobrônquico {{nivel}} {{local}}, {{sitVA}}." },
+    { modelo: "Lesão cística pulmonar atípica {{local}}, medindo {{cmMaior}} x {{cmMenor}} cm, caracterizada como {{cisto}}." },
+    { modelo: "Achados adicionais que aumentam a suspeição de malignidade: {{x4txt}}." },
+    { modelo: "Achado clinicamente significativo não relacionado a câncer de pulmão: {{stxt}}." }
+  ],
+  conclusao: [
+    { modelo: "{{desc}} (Lung-RADS {{rot}})." },
+    { modelo: "Recomendação (Lung-RADS v2022): {{rec}}.", quando: { campo: "conduta", igual: true } },
+    { modelo: "Achado significativo (modificador S): manejo conforme o contexto clínico.", quando: { todos: [{ campo: "conduta", igual: true }, { campo: "s", igual: true }] } }
+  ],
+  resumo: [
+    { titulo: "Quando usar", itens: [
+      "TC de baixa dose do programa de rastreamento de câncer de pulmão (tabagistas ou ex-tabagistas elegíveis).",
+      "Uma categoria por exame, definida pelo achado mais suspeito. Os intervalos contam a partir da data do exame laudado.",
+      "Fora do escopo: nódulo incidental (Fleischner), paciente com câncer de pulmão diagnosticado, TC diagnóstica por sintomas." ] },
+    { titulo: "Como medir", itens: [
+      "Diâmetro médio = média do maior eixo e do eixo perpendicular, com uma casa decimal (em mm). Volume, se usado, em mm³ inteiros.",
+      "Parcialmente sólido: classifica-se pelo diâmetro médio total e pelo diâmetro médio do componente sólido.",
+      "Crescimento = aumento maior que 1,5 mm (ou 2 mm³) no diâmetro médio em até 12 meses. Crescimento lento = aumento ao longo de vários exames sem atingir esse limiar em nenhum intervalo de 12 meses.",
+      "Os limiares de tamanho valem na primeira detecção e sempre que o nódulo passa para uma faixa de tamanho maior." ] },
+    { titulo: "Categorias e conduta", tabela: { cabecalho: ["Categoria", "Principais achados", "Conduta"], linhas: [
+      ["0 — incompleto", "Comparação pendente; pulmão não avaliável; achado inflamatório/infeccioso", "Comparar com exame anterior; TCBD em 1–3 meses se infeccioso"],
+      ["1 — negativo", "Sem nódulos; calcificação benigna (completa, central, em pipoca, lamelar) ou gordura", "TCBD em 12 meses"],
+      ["2 — benigno", "Sólido basal menor que 6 mm ou novo menor que 4 mm; parcialmente sólido basal menor que 6 mm; vidro fosco menor que 30 mm (ou ≥ 30 mm estável/crescimento lento); justapleural menor que 10 mm; via aérea subsegmentar; 3 estável em 6 meses", "TCBD em 12 meses"],
+      ["3 — provavelmente benigno", "Sólido basal 6 a menor que 8 mm ou novo 4 a menor que 6 mm; parcialmente sólido ≥ 6 mm com sólido menor que 6 mm, ou novo menor que 6 mm; vidro fosco ≥ 30 mm basal ou novo; cisto de parede espessa com componente cístico crescendo; 4A estável em 3 meses", "TCBD em 6 meses"],
+      ["4A — suspeito", "Sólido basal 8 a menor que 15 mm, novo 6 a menor que 8 mm ou crescendo menor que 8 mm; parcialmente sólido com sólido 6 a menor que 8 mm, ou novo/crescendo com sólido menor que 4 mm; via aérea segmentar ou proximal; cisto de parede espessa ou multiloculado", "TCBD em 3 meses; considerar PET-CT se sólido ≥ 8 mm"],
+      ["4B — muito suspeito", "Sólido basal ≥ 15 mm ou novo/crescendo ≥ 8 mm; sólido ≥ 8 mm no parcialmente sólido basal, ou novo/crescendo ≥ 4 mm; via aérea segmentar persistente em 3 meses; cisto atípico em piora; crescimento lento de sólido/parcialmente sólido", "TC diagnóstica, PET-CT, amostragem tecidual e/ou avaliação clínica"],
+      ["4X", "Categoria 3 ou 4 com achado que aumenta a suspeição (espiculação, linfonodomegalia, metástase, vidro fosco que dobra em 1 ano)", "Como 4B"],
+      ["S (modificador)", "Achado significativo não relacionado a câncer de pulmão, somado às categorias 0–4", "Conforme o achado"] ] } },
+    { titulo: "Manejo escalonado (novidade da v2022)", itens: [
+      "Categoria 3 estável ou menor no controle de 6 meses → categoria 2 (volta ao rastreamento anual).",
+      "Categoria 4A estável ou menor no controle de 3 meses → categoria 3 (controle em 6 meses). Exceção: nódulo de via aérea segmentar que persiste vira 4B.",
+      "Categoria 4B com investigação que comprovou benignidade → categoria 2." ] },
+    { titulo: "Pegadinhas de plantão", itens: [
+      "Justapleural (perifissural, costal, mediastinal, diafragmático) sólido, liso, oval/lentiforme/triangular e menor que 10 mm é categoria 2 mesmo se novo; com 10 mm ou mais, classifique como sólido.",
+      "Consolidação segmentar/lobar, mais de seis nódulos novos ou nódulo sólido ≥ 8 mm surgido em pouco tempo sugerem infecção: categoria 0 com TCBD em 1–3 meses.",
+      "Nódulos de via aérea subsegmentares, múltiplos ou tubulares costumam ser secreção ou infecção (categoria 2).",
+      "Cisto de parede fina (menor que 2 mm) e uniforme não é classificado; cisto com nódulo associado é manejado pelo componente mais preocupante.",
+      "Crescimento lento de nódulo sólido ou parcialmente sólido em vários exames é suspeito (4B); PET-CT pode ser falso-negativo nesses casos.",
+      "4X não é modificador: é categoria própria e só se aplica a achados de categoria 3 ou 4." ] }
+  ],
+  referencias: [
+    "Christensen J, Prosper AE, Wu CC, et al. ACR Lung-RADS v2022: Assessment Categories and Management Recommendations. J Am Coll Radiol. 2024;21(3):473-488.",
+    "Christensen J, Prosper AE, Wu CC, et al. ACR Lung-RADS v2022: Assessment Categories and Management Recommendations. Chest. 2024;165(3):738-753.",
+    "American College of Radiology Committee on Lung-RADS. Lung-RADS Assessment Categories, version 2022. American College of Radiology; 2022."
+  ],
+  casos: [
+    { entrada: { cat0: true, motivo0: "achados sugestivos de processo inflamatório ou infeccioso", conduta: true }, espera: { cat: "0" }, contem: "1 a 3 meses" },
+    { entrada: { tipo: "nenhum" }, espera: { cat: "1", rot: "1" }, contem: "Não há nódulos pulmonares." },
+    { entrada: { tipo: "sólido", local: "no lobo superior direito", situacao: "basal", maior: 6, menor: 5 }, espera: { media: 5.5, cat: "2" }, contem: "diâmetro médio de 5,5 mm" },
+    { entrada: { tipo: "sólido", situacao: "basal", maior: 7, menor: 5 }, espera: { media: 6, cat: "3" }, contem: "Nódulo sólido medindo 0,7 x 0,5 cm (diâmetro médio de 6 mm), identificado no exame basal." },
+    { entrada: { tipo: "sólido", situacao: "basal", maior: 8.2, menor: 7.8 }, espera: { media: 8, cat: "4A" } },
+    { entrada: { tipo: "sólido", situacao: "basal", maior: 16, menor: 14, conduta: true }, espera: { media: 15, cat: "4B" }, contem: "TC de tórax diagnóstica" },
+    { entrada: { tipo: "sólido", situacao: "novo", maior: 4, menor: 3.8 }, espera: { cat: "2" } },
+    { entrada: { tipo: "sólido", situacao: "novo", maior: 4.2, menor: 4 }, espera: { media: 4.1, cat: "3" } },
+    { entrada: { tipo: "sólido", situacao: "novo", maior: 7, menor: 6 }, espera: { cat: "4A" } },
+    { entrada: { tipo: "sólido", situacao: "crescendo", maior: 7, menor: 6 }, espera: { cat: "4A" } },
+    { entrada: { tipo: "sólido", situacao: "crescendo", maior: 9, menor: 8 }, espera: { cat: "4B" } },
+    { entrada: { tipo: "sólido", situacao: "estável", catAnt: "3", maior: 7, menor: 6 }, espera: { cat: "2" } },
+    { entrada: { tipo: "sólido", situacao: "estável", catAnt: "4A", maior: 10, menor: 9 }, espera: { cat: "3" } },
+    { entrada: { tipo: "justapleural", situacao: "novo", maior: 9, menor: 7 }, espera: { cat: "2" } },
+    { entrada: { tipo: "justapleural", situacao: "basal", maior: 12, menor: 10 }, espera: { cat: "4A" } },
+    { entrada: { tipo: "parcialmente sólido", situacao: "basal", maior: 6, menor: 5, solido: 2 }, espera: { cat: "2" } },
+    { entrada: { tipo: "parcialmente sólido", situacao: "basal", maior: 12, menor: 10, solido: 5 }, espera: { cat: "3" } },
+    { entrada: { tipo: "parcialmente sólido", situacao: "basal", maior: 14, menor: 12, solido: 6 }, espera: { cat: "4A" } },
+    { entrada: { tipo: "parcialmente sólido", situacao: "basal", maior: 20, menor: 16, solido: 8 }, espera: { cat: "4B" } },
+    { entrada: { tipo: "parcialmente sólido", situacao: "novo", maior: 5, menor: 4, solido: 2 }, espera: { cat: "3" } },
+    { entrada: { tipo: "parcialmente sólido", situacao: "novo", maior: 9, menor: 7, solido: 3 }, espera: { cat: "4A" } },
+    { entrada: { tipo: "parcialmente sólido", situacao: "crescendo", maior: 12, menor: 10, solido: 4 }, espera: { cat: "4B" } },
+    { entrada: { tipo: "em vidro fosco", situacao: "basal", maior: 25, menor: 20 }, espera: { cat: "2" } },
+    { entrada: { tipo: "em vidro fosco", situacao: "basal", maior: 32, menor: 28 }, espera: { cat: "3" } },
+    { entrada: { tipo: "em vidro fosco", situacao: "lento", maior: 35, menor: 30 }, espera: { cat: "2" } },
+    { entrada: { tipo: "endobrônquico", nivel: "em brônquio subsegmentar", sitVA: "identificado no exame atual (basal ou novo)" }, espera: { cat: "2" } },
+    { entrada: { tipo: "endobrônquico", nivel: "em brônquio segmentar ou mais proximal", sitVA: "identificado no exame atual (basal ou novo)" }, espera: { cat: "4A" } },
+    { entrada: { tipo: "endobrônquico", nivel: "em brônquio segmentar ou mais proximal", sitVA: "persistente (estável ou maior) no controle de 3 meses", conduta: true }, espera: { cat: "4B" }, contem: "broncoscopia" },
+    { entrada: { tipo: "cisto", cisto: "cisto de parede espessa (2 mm ou mais)", maior: 20, menor: 15 }, espera: { cat: "4A" } },
+    { entrada: { tipo: "cisto", cisto: "cisto de parede espessa com crescimento do componente cístico" }, espera: { cat: "3" } },
+    { entrada: { tipo: "cisto", cisto: "cisto multiloculado com crescimento (diâmetro médio)" }, espera: { cat: "4B" } },
+    { entrada: { tipo: "sólido", situacao: "basal", maior: 7, menor: 6, x4: true, x4txt: "contornos espiculados", s: true, stxt: "enfisema centrolobular moderado" },
+      espera: { cat: "4X", rot: "4XS" }, contem: "(Lung-RADS 4XS)." },
+    { entrada: { tipo: "sólido", situacao: "basal", maior: 5, menor: 4, x4: true }, espera: { cat: "2" } }
+  ]
+});
+
+/* Calculadora própria: estenose carotídea (NASCET em angio-TC/RM e critérios SRU no Doppler). Conteúdo escrito a partir das publicações primárias. */
+(globalThis.tutuCalcs ||= []).push({
+  id: "nascet", titulo: "Estenose carotídea — NASCET e Doppler (SRU)", aba: "Calculadoras", grupo: "Vascular", modalidade: "Angio-TC/US",
+  palavras: "carotida estenose ACI nascet doppler velocidade placa",
+  versao: "NASCET (NEJM 1991); Grant EG et al., Radiology 2003 (SRU)",
+  aviso: "NASCET usa o diâmetro da ACI distal normal como referência; não usar se a ACI distal estiver colapsada (quase oclusão).",
+  secoes: [
+    { id: "c", titulo: "Artéria carótida interna", campos: [
+      { id: "lado", rotulo: "Lado", tipo: "select", opcoes: [{ valor: "", rotulo: "—" }, { valor: "direita", rotulo: "Direita" }, { valor: "esquerda", rotulo: "Esquerda" }] },
+      { id: "dest", rotulo: "Menor lúmen na estenose", tipo: "numero", unidade: "mm", precisao: 1 },
+      { id: "dref", rotulo: "Lúmen da ACI distal normal", tipo: "numero", unidade: "mm", precisao: 1 },
+      { id: "vps", rotulo: "Doppler: VPS da ACI", tipo: "numero", unidade: "cm/s" },
+      { id: "vdf", rotulo: "Doppler: VDF da ACI", tipo: "numero", unidade: "cm/s" },
+      { id: "razao", rotulo: "Doppler: razão VPS ACI/ACC", tipo: "numero", precisao: 1 },
+      { id: "placa", rotulo: "Placa visível", tipo: "check", padrao: true }
+    ] }
+  ],
+  calculos: [
+    { id: "pct", rotulo: "NASCET %", tipo: "formula", formula: "round((1 - dest / dref) * 100)", entradas: ["dest", "dref"] },
+    { id: "faixa", tipo: "regras", regras: [
+      { quando: { campo: "pct", minimo: 70 }, resultado: "acentuada (≥ 70%)" },
+      { quando: { campo: "pct", minimo: 50 }, resultado: "moderada (50–69%)" },
+      { quando: { campo: "pct", minimo: 0 }, resultado: "inferior a 50%" }
+    ] },
+    { id: "doppler", rotulo: "Doppler", tipo: "regras", regras: [
+      { quando: { algum: [{ campo: "vps", maior: 230 }, { campo: "vdf", maior: 100 }, { campo: "razao", maior: 4 }] }, resultado: "≥ 70%" },
+      { quando: { campo: "vps", minimo: 125 }, resultado: "50–69%" },
+      { quando: { todos: [{ campo: "vps", menor: 125 }, { campo: "placa", igual: true }] }, resultado: "< 50%" },
+      { quando: { campo: "vps", menor: 125 }, resultado: "normal" }
+    ] }
+  ],
+  frases: [
+    { modelo: "Estenose da artéria carótida interna {{lado}}, com lúmen residual de {{dest}} mm e ACI distal de {{dref}} mm, correspondendo a {{pct}}% pelo método NASCET." },
+    { modelo: "Velocidade de pico sistólico de {{vps}} cm/s na artéria carótida interna {{lado}}; velocidade diastólica final de {{vdf}} cm/s; razão ACI/ACC de {{razao}}." }
+  ],
+  conclusao: [
+    { modelo: "Estenose {{faixa}} da artéria carótida interna {{lado}} (NASCET)." },
+    { modelo: "Parâmetros de Doppler compatíveis com estenose {{doppler}} da artéria carótida interna {{lado}}.", quando: { campo: "doppler", em: ["≥ 70%", "50–69%", "< 50%"] } }
+  ],
+  resumo: [
+    { titulo: "NASCET", itens: [
+      "Estenose % = (1 − menor lúmen na estenose ÷ lúmen da ACI distal normal) × 100.",
+      "Medir em plano perpendicular ao eixo do vaso, no ponto mais estreito; referência é a ACI cervical distal, onde as paredes são paralelas.",
+      "ECST usa o diâmetro estimado do bulbo e superestima a estenose em relação ao NASCET." ] },
+    { titulo: "Doppler (consenso SRU 2003)", tabela: { cabecalho: ["Grau", "VPS ACI", "Critérios adicionais"], linhas: [
+      ["Normal", "< 125 cm/s", "Sem placa"],
+      ["< 50%", "< 125 cm/s", "Placa < 50% do lúmen"],
+      ["50–69%", "125–230 cm/s", "Razão ACI/ACC 2–4; VDF 40–100 cm/s"],
+      ["≥ 70% (sem quase oclusão)", "> 230 cm/s", "Razão > 4; VDF > 100 cm/s"],
+      ["Quase oclusão", "Variável", "Lúmen filiforme; fluxo em fio"],
+      ["Oclusão", "Sem fluxo", "Lúmen sem fluxo detectável"] ] } },
+    { titulo: "Pegadinhas", itens: [
+      "Débito alto contralateral (oclusão do outro lado) eleva a velocidade: use a razão ACI/ACC.",
+      "Quase oclusão tem velocidade baixa e ACI distal colapsada: não aplicar NASCET nem a tabela de velocidades.",
+      "Stent eleva as velocidades: os limiares acima não valem." ] }
+  ],
+  referencias: [
+    "North American Symptomatic Carotid Endarterectomy Trial Collaborators. Beneficial effect of carotid endarterectomy in symptomatic patients with high-grade carotid stenosis. N Engl J Med. 1991;325(7):445-453.",
+    "Grant EG, Benson CB, Moneta GL, et al. Carotid Artery Stenosis: Gray-Scale and Doppler US Diagnosis — Society of Radiologists in Ultrasound Consensus Conference. Radiology. 2003;229(2):340-346."
+  ],
+  casos: [
+    { entrada: { dest: 1.5, dref: 5 }, espera: { pct: 70, faixa: "acentuada (≥ 70%)" } },
+    { entrada: { dest: 2.2, dref: 5 }, espera: { pct: 56, faixa: "moderada (50–69%)" } },
+    { entrada: { dest: 4, dref: 5 }, espera: { pct: 20, faixa: "inferior a 50%" } },
+    { entrada: { vps: 260, lado: "direita" }, espera: { doppler: "≥ 70%" }, contem: "estenose ≥ 70% da artéria carótida interna direita" },
+    { entrada: { vps: 150 }, espera: { doppler: "50–69%" } },
+    { entrada: { vps: 90, placa: false }, espera: { doppler: "normal" } }
+  ]
+});
+
+/* Calculadora própria: O-RADS US v2022 (lesão anexial ao ultrassom). Conteúdo escrito a partir da diretriz primária do ACR. */
+(globalThis.tutuCalcs ||= []).push({
+  id: "orads-us", titulo: "O-RADS US v2022 — lesão anexial", aba: "Calculadoras", grupo: "Pelve", modalidade: "US",
+  palavras: "orads o-rads ovario anexo cisto anexial ultrassom ginecologico multilocular solido papilar escore de cor menopausa",
+  versao: "ACR O-RADS US v2022 (Strachowski LM et al., Radiology 2023)",
+  aviso: "Para lesão anexial (ovariana ou extraovariana) em paciente sem gestação em curso e sem quadro agudo de infecção (abscesso tubo-ovariano). Classificar cada lesão separadamente pelo achado mais preocupante; o laudo leva a categoria mais alta.",
+  secoes: [
+    { id: "c", titulo: "Paciente e lesão", campos: [
+      { id: "meno", rotulo: "Estado menstrual", tipo: "select", opcoes: [
+        { valor: "", rotulo: "—" }, { valor: "pré-menopausa", rotulo: "Pré-menopausa" }, { valor: "pós-menopausa", rotulo: "Pós-menopausa (≥ 1 ano de amenorreia)" }] },
+      { id: "lado", rotulo: "Lado", tipo: "select", opcoes: [
+        { valor: "no anexo [<>]", rotulo: "—" }, { valor: "no ovário direito", rotulo: "Ovário D" }, { valor: "no ovário esquerdo", rotulo: "Ovário E" },
+        { valor: "no anexo direito", rotulo: "Anexo D (extraovariano)" }, { valor: "no anexo esquerdo", rotulo: "Anexo E (extraovariano)" }] },
+      { id: "tipo", rotulo: "Tipo de lesão", tipo: "select", opcoes: [
+        { valor: "", rotulo: "—" },
+        { valor: "ovários sem lesões", rotulo: "Sem lesão / folículo ou corpo lúteo ≤ 3 cm" },
+        { valor: "cisto simples", rotulo: "Cisto simples" },
+        { valor: "cisto unilocular de paredes lisas, não simples", rotulo: "Unilocular liso não simples (ecos internos/septo incompleto)" },
+        { valor: "cisto bilocular de paredes lisas", rotulo: "Bilocular liso, sem sólido" },
+        { valor: "cisto unilocular de parede interna irregular", rotulo: "Unilocular irregular (< 3 mm), sem sólido" },
+        { valor: "cisto bilocular de paredes irregulares", rotulo: "Bilocular irregular, sem sólido" },
+        { valor: "cisto multilocular de paredes lisas", rotulo: "Multilocular liso, sem sólido" },
+        { valor: "cisto multilocular de paredes ou septos irregulares", rotulo: "Multilocular irregular, sem sólido" },
+        { valor: "cisto unilocular com componente sólido", rotulo: "Unilocular com componente sólido" },
+        { valor: "cisto bilocular ou multilocular com componente sólido", rotulo: "Bi/multilocular com componente sólido" },
+        { valor: "lesão sólida de contornos lisos", rotulo: "Sólida lisa" },
+        { valor: "lesão sólida de contornos irregulares", rotulo: "Sólida irregular" },
+        { valor: "lesão de aspecto clássico benigno", rotulo: "Lesão clássica benigna" },
+        { valor: "avaliação incompleta", rotulo: "Avaliação incompleta (técnica)" }] },
+      { id: "classica", rotulo: "Lesão clássica", tipo: "select", mostrarSe: { campo: "tipo", igual: "lesão de aspecto clássico benigno" }, opcoes: [
+        { valor: "", rotulo: "—" },
+        { valor: "cisto hemorrágico típico", rotulo: "Cisto hemorrágico" },
+        { valor: "cisto dermoide típico", rotulo: "Cisto dermoide" },
+        { valor: "endometrioma típico", rotulo: "Endometrioma" },
+        { valor: "cisto paraovariano simples", rotulo: "Paraovariano simples (extraovariano)" },
+        { valor: "cisto de inclusão peritoneal", rotulo: "Inclusão peritoneal (extraovariano)" },
+        { valor: "hidrossalpinge", rotulo: "Hidrossalpinge (extraovariano)" }] },
+      { id: "tam", rotulo: "Maior eixo", tipo: "numero", unidade: "cm", precisao: 1, mostrarSe: { nao: { campo: "tipo", em: ["ovários sem lesões", "avaliação incompleta"] } } },
+      { id: "pp", rotulo: "Componente sólido", tipo: "select", mostrarSe: { campo: "tipo", igual: "cisto unilocular com componente sólido" }, opcoes: [
+        { valor: "", rotulo: "—" },
+        { valor: "componente sólido com menos de quatro projeções papilares (ou não papilar)", rotulo: "< 4 projeções papilares ou sólido não papilar" },
+        { valor: "quatro ou mais projeções papilares", rotulo: "≥ 4 projeções papilares" }] },
+      { id: "cs", rotulo: "Escore de cor (Doppler)", tipo: "select",
+        mostrarSe: { campo: "tipo", em: ["cisto multilocular de paredes lisas", "cisto bilocular ou multilocular com componente sólido", "lesão sólida de contornos lisos"] }, opcoes: [
+        { valor: "", rotulo: "—" },
+        { valor: "sem fluxo detectável (escore de cor 1)", rotulo: "1 — sem fluxo" },
+        { valor: "com fluxo mínimo (escore de cor 2)", rotulo: "2 — mínimo" },
+        { valor: "com fluxo moderado (escore de cor 3)", rotulo: "3 — moderado" },
+        { valor: "com fluxo acentuado (escore de cor 4)", rotulo: "4 — acentuado" }] },
+      { id: "sombra", rotulo: "Sombra acústica posterior", tipo: "check", mostrarSe: { campo: "tipo", igual: "lesão sólida de contornos lisos" } },
+      { id: "ascite", rotulo: "Ascite (além do fundo de saco) e/ou nódulos peritoneais, sem outra causa", tipo: "check" },
+      { id: "conduta", rotulo: "Incluir recomendação de conduta", tipo: "check" }
+    ] }
+  ],
+  calculos: [
+    { id: "orads", rotulo: "O-RADS", tipo: "regras", regras: [
+      { quando: { campo: "ascite", igual: true }, resultado: 5 },
+      { quando: { campo: "tipo", igual: "avaliação incompleta" }, resultado: 0 },
+      { quando: { campo: "tipo", igual: "lesão sólida de contornos irregulares" }, resultado: 5 },
+      { quando: { todos: [{ campo: "tipo", igual: "lesão sólida de contornos lisos" }, { campo: "cs", igual: "com fluxo acentuado (escore de cor 4)" }] }, resultado: 5 },
+      { quando: { todos: [{ campo: "tipo", igual: "cisto unilocular com componente sólido" }, { campo: "pp", igual: "quatro ou mais projeções papilares" }] }, resultado: 5 },
+      { quando: { todos: [{ campo: "tipo", igual: "cisto bilocular ou multilocular com componente sólido" },
+        { campo: "cs", em: ["com fluxo moderado (escore de cor 3)", "com fluxo acentuado (escore de cor 4)"] }] }, resultado: 5 },
+      { quando: { campo: "tipo", em: ["cisto bilocular ou multilocular com componente sólido", "cisto unilocular com componente sólido",
+        "cisto bilocular de paredes irregulares", "cisto multilocular de paredes ou septos irregulares"] }, resultado: 4 },
+      { quando: { todos: [{ campo: "tipo", igual: "lesão sólida de contornos lisos" }, { nao: { campo: "sombra", igual: true } },
+        { campo: "cs", em: ["com fluxo mínimo (escore de cor 2)", "com fluxo moderado (escore de cor 3)"] }] }, resultado: 4 },
+      { quando: { todos: [{ campo: "tipo", igual: "cisto multilocular de paredes lisas" },
+        { algum: [{ campo: "cs", igual: "com fluxo acentuado (escore de cor 4)" }, { campo: "tam", minimo: 10 }] }] }, resultado: 4 },
+      { quando: { campo: "tipo", em: ["lesão sólida de contornos lisos", "cisto multilocular de paredes lisas", "cisto unilocular de parede interna irregular"] }, resultado: 3 },
+      { quando: { todos: [{ campo: "tipo", em: ["cisto simples", "cisto unilocular de paredes lisas, não simples", "cisto bilocular de paredes lisas"] }, { campo: "tam", minimo: 10 }] }, resultado: 3 },
+      { quando: { todos: [{ campo: "classica", em: ["cisto hemorrágico típico", "cisto dermoide típico", "endometrioma típico"] }, { campo: "tam", minimo: 10 }] }, resultado: 3 },
+      { quando: { campo: "classica", preenchido: true }, resultado: 2 },
+      { quando: { todos: [{ campo: "tipo", igual: "cisto simples" }, { campo: "meno", igual: "pré-menopausa" }, { campo: "tam", maximo: 3 }] }, resultado: 1 },
+      { quando: { campo: "tipo", em: ["cisto simples", "cisto unilocular de paredes lisas, não simples", "cisto bilocular de paredes lisas"] }, resultado: 2 },
+      { quando: { campo: "tipo", igual: "ovários sem lesões" }, resultado: 1 }
+    ] },
+    { id: "risco", tipo: "regras", regras: [
+      { quando: { campo: "orads", igual: 0 }, resultado: "avaliação incompleta" },
+      { quando: { campo: "orads", igual: 1 }, resultado: "achado fisiológico" },
+      { quando: { campo: "orads", igual: 2 }, resultado: "quase certamente benigna (risco de malignidade inferior a 1%)" },
+      { quando: { campo: "orads", igual: 3 }, resultado: "baixo risco de malignidade (entre 1% e 10%)" },
+      { quando: { campo: "orads", igual: 4 }, resultado: "risco intermediário de malignidade (entre 10% e 50%)" },
+      { quando: { campo: "orads", igual: 5 }, resultado: "alto risco de malignidade (50% ou mais)" }
+    ] },
+    { id: "rec", tipo: "regras", regras: [
+      { quando: { campo: "orads", igual: 0 }, resultado: "repetir o ultrassom ou realizar RM" },
+      { quando: { campo: "orads", igual: 1 }, resultado: "sem necessidade de seguimento" },
+      { quando: { campo: "orads", igual: 5 }, resultado: "encaminhamento ao ginecologista oncológico" },
+      { quando: { campo: "orads", igual: 4 }, resultado: "avaliação por ultrassonografista especializado ou RM com escore O-RADS RM, com conduta pelo ginecologista em conjunto com o ginecologista oncológico, ou diretamente pelo ginecologista oncológico" },
+      { quando: { todos: [{ campo: "orads", igual: 3 }, { campo: "tipo", igual: "lesão sólida de contornos lisos" }] },
+        resultado: "avaliação por ultrassonografista especializado ou RM com escore O-RADS RM, e acompanhamento ginecológico" },
+      { quando: { campo: "orads", igual: 3 }, resultado: "se não houver remoção cirúrgica, ultrassom de controle em até 6 meses, com acompanhamento ginecológico" },
+      { quando: { campo: "classica", preenchido: true }, resultado: "conduta conforme o tipo de lesão clássica (ver resumo)" },
+      { quando: { todos: [{ campo: "tipo", igual: "cisto simples" }, { campo: "meno", igual: "pré-menopausa" }, { campo: "tam", maior: 5 }] }, resultado: "ultrassom de controle em 12 meses" },
+      { quando: { todos: [{ campo: "tipo", igual: "cisto simples" }, { campo: "meno", igual: "pré-menopausa" }] }, resultado: "sem necessidade de seguimento" },
+      { quando: { todos: [{ campo: "tipo", igual: "cisto simples" }, { campo: "meno", igual: "pós-menopausa" }, { campo: "tam", maior: 3 }] }, resultado: "ultrassom de controle em 12 meses" },
+      { quando: { todos: [{ campo: "tipo", igual: "cisto simples" }, { campo: "meno", igual: "pós-menopausa" }] }, resultado: "sem necessidade de seguimento" },
+      { quando: { campo: "tam", maior: 3 }, resultado: "ultrassom de controle em 6 meses" },
+      { quando: { campo: "meno", igual: "pós-menopausa" }, resultado: "ultrassom de controle em 12 meses" },
+      { quando: { campo: "meno", igual: "pré-menopausa" }, resultado: "sem necessidade de seguimento" }
+    ] }
+  ],
+  frases: [
+    { modelo: "Ovários de aspecto habitual, sem lesões anexiais.", quando: { campo: "tipo", igual: "ovários sem lesões" } },
+    { modelo: "Observa-se {{tipo}} {{lado}}, medindo {{tam}} cm no maior eixo.", quando: { nao: { campo: "tipo", em: ["ovários sem lesões", "avaliação incompleta", "lesão de aspecto clássico benigno"] } } },
+    { modelo: "Observa-se lesão {{lado}}, medindo {{tam}} cm no maior eixo, com aspecto de {{classica}}." },
+    { modelo: "Apresenta {{pp}}." },
+    { modelo: "Ao Doppler colorido, apresenta-se {{cs}}." },
+    { modelo: "Determina sombra acústica posterior.", quando: { campo: "sombra", igual: true } },
+    { modelo: "Avaliação anexial limitada por fatores técnicos [<>].", quando: { campo: "tipo", igual: "avaliação incompleta" } },
+    { modelo: "Há ascite e/ou nódulos peritoneais.", quando: { campo: "ascite", igual: true } }
+  ],
+  conclusao: [
+    { modelo: "Ovários sem lesões (O-RADS US 1).", quando: { campo: "tipo", igual: "ovários sem lesões" } },
+    { modelo: "Cisto simples {{lado}}, compatível com folículo (O-RADS US 1).", quando: { todos: [{ campo: "orads", igual: 1 }, { campo: "tipo", igual: "cisto simples" }] } },
+    { modelo: "Avaliação anexial incompleta (O-RADS US 0).", quando: { campo: "orads", igual: 0 } },
+    { modelo: "Lesão anexial {{lado}}, {{risco}} (O-RADS US {{orads}}).", quando: { campo: "orads", minimo: 2 } },
+    { modelo: "Recomendação (O-RADS US v2022): {{rec}}.", quando: { campo: "conduta", igual: true } }
+  ],
+  resumo: [
+    { titulo: "Princípios", itens: [
+      "Classificar cada lesão pelo descritor mais preocupante; o laudo leva a maior categoria entre as lesões.",
+      "Liso x irregular: parede interna ou septo irregular = projeção < 3 mm de altura. Projeção ≥ 3 mm = componente sólido.",
+      "Projeção papilar = componente sólido que se projeta para a luz a partir da parede ou septo, cercado por líquido em três lados.",
+      "Escore de cor (subjetivo, no componente sólido ou na parede/septos): 1 sem fluxo, 2 mínimo, 3 moderado, 4 acentuado.",
+      "Pós-menopausa = amenorreia ≥ 1 ano. Na dúvida (histerectomia sem ooforectomia), usar a idade (> 50 anos como pós).",
+      "Ascite que conta para O-RADS 5 é a que ultrapassa o fundo de saco, sem outra causa (cirrose, insuficiência cardíaca); pequena quantidade restrita ao fundo de saco na pré-menopausa é fisiológica." ] },
+    { titulo: "Categorias", tabela: { cabecalho: ["O-RADS", "Risco", "Principais achados"], linhas: [
+      ["0", "Incompleta", "Fatores técnicos impedem avaliar"],
+      ["1", "Fisiológico", "Ovário normal; folículo ou corpo lúteo ≤ 3 cm (pré-menopausa)"],
+      ["2", "< 1%", "Cisto simples < 10 cm; unilocular liso não simples ou bilocular liso < 10 cm; lesão clássica < 10 cm (extraovariana: qualquer tamanho)"],
+      ["3", "1 a < 10%", "Uni/bilocular liso ≥ 10 cm; lesão clássica ovariana ≥ 10 cm; unilocular irregular; multilocular liso < 10 cm com cor 1–3; sólida lisa cor 1, ou com sombra e cor 2–3"],
+      ["4", "10 a < 50%", "Bilocular irregular; multilocular liso ≥ 10 cm ou cor 4; multilocular irregular; unilocular com sólido (< 4 projeções papilares); bi/multilocular com sólido cor 1–2; sólida lisa sem sombra cor 2–3"],
+      ["5", "≥ 50%", "Unilocular com ≥ 4 projeções papilares; bi/multilocular com sólido cor 3–4; sólida lisa cor 4; sólida irregular; ascite e/ou nódulos peritoneais"] ] } },
+    { titulo: "Conduta — O-RADS 2 (lesões não clássicas)", tabela: { cabecalho: ["Lesão", "Pré-menopausa", "Pós-menopausa"], linhas: [
+      ["Cisto simples ≤ 3 cm", "Folículo (O-RADS 1)", "Nada"],
+      ["Cisto simples > 3–5 cm", "Nada", "US em 12 meses"],
+      ["Cisto simples > 5 e < 10 cm", "US em 12 meses", "US em 12 meses"],
+      ["Unilocular liso não simples ou bilocular liso ≤ 3 cm", "Nada", "US em 12 meses"],
+      ["Unilocular liso não simples ou bilocular liso > 3 e < 10 cm", "US em 6 meses", "US em 6 meses"] ] } },
+    { titulo: "Conduta — O-RADS 3 a 5", itens: [
+      "O-RADS 3: se não operar, US de controle em até 6 meses; lesão sólida pede US especializado ou RM (O-RADS RM); acompanhamento com ginecologista.",
+      "O-RADS 4: US especializado ou RM (O-RADS RM); conduta com ginecologista e ginecologista oncológico, ou só oncológico.",
+      "O-RADS 5: ginecologista oncológico." ] },
+    { titulo: "Lesões clássicas (O-RADS 2 se < 10 cm)", itens: [
+      "Cisto hemorrágico: reticulado fino (rendilhado) e/ou coágulo retrátil (margens côncavas, sem fluxo). Na pré-menopausa, sem seguimento se ≤ 5 cm e controle em 8–12 semanas se maior; na pós-menopausa é incomum e pede mais cautela.",
+      "Cisto dermoide: componente hiperecogênico com sombra, linhas e pontos hiperecogênicos, esferas flutuantes. Se não operado, controle anual por US.",
+      "Endometrioma: ecos de baixa amplitude homogêneos (vidro fosco), eventualmente focos ecogênicos puntiformes na parede. Se não operado, controle anual por US.",
+      "Extraovarianas (qualquer tamanho): cisto paraovariano simples, cisto de inclusão peritoneal e hidrossalpinge — sem seguimento específico pela imagem.",
+      "Qualquer lesão clássica ovariana ≥ 10 cm passa a O-RADS 3." ] },
+    { titulo: "Pegadinhas", itens: [
+      "Bilocular liso (um único septo completo) passou a ser tratado como cisto unilocular em v2022; tecido ovariano entre dois folículos não é septo.",
+      "Sombra acústica em lesão sólida lisa reduz o risco (cor 2–3 cai de 4 para 3), mas cor 4 continua O-RADS 5.",
+      "Componente sólido com ≥ 4 projeções papilares só sobe para 5 no cisto unilocular; no multilocular, quem decide é o escore de cor.",
+      "Folículo e corpo lúteo na pré-menopausa não precisam ser descritos como lesão." ] }
+  ],
+  referencias: [
+    "Strachowski LM, Jha P, Phillips CH, et al. O-RADS US v2022: An Update from the American College of Radiology's Ovarian-Adnexal Reporting and Data System US Committee. Radiology. 2023;308(3):e230685.",
+    "Andreotti RF, Timmerman D, Strachowski LM, et al. O-RADS US Risk Stratification and Management System: A Consensus Guideline from the ACR Ovarian-Adnexal Reporting and Data System Committee. Radiology. 2020;294(1):168-185."
+  ],
+  casos: [
+    { entrada: { meno: "pré-menopausa", lado: "no ovário esquerdo", tipo: "cisto simples", tam: 2.5 }, espera: { orads: 1 }, contem: "Cisto simples no ovário esquerdo, compatível com folículo (O-RADS US 1)." },
+    { entrada: { meno: "pós-menopausa", tipo: "cisto simples", tam: 2.5, conduta: true }, espera: { orads: 2, rec: "sem necessidade de seguimento" } },
+    { entrada: { meno: "pré-menopausa", tipo: "cisto simples", tam: 6, conduta: true }, espera: { orads: 2, rec: "ultrassom de controle em 12 meses" } },
+    { entrada: { meno: "pré-menopausa", tipo: "cisto simples", tam: 4.5 }, espera: { orads: 2, rec: "sem necessidade de seguimento" } },
+    { entrada: { meno: "pré-menopausa", tipo: "cisto simples", tam: 10 }, espera: { orads: 3 } },
+    { entrada: { meno: "pós-menopausa", tipo: "cisto bilocular de paredes lisas", tam: 4 }, espera: { orads: 2, rec: "ultrassom de controle em 6 meses" } },
+    { entrada: { meno: "pós-menopausa", tipo: "cisto unilocular de paredes lisas, não simples", tam: 2 }, espera: { orads: 2, rec: "ultrassom de controle em 12 meses" } },
+    { entrada: { meno: "pré-menopausa", tipo: "lesão de aspecto clássico benigno", classica: "endometrioma típico", tam: 4 }, espera: { orads: 2 } },
+    { entrada: { meno: "pré-menopausa", tipo: "lesão de aspecto clássico benigno", classica: "cisto dermoide típico", tam: 11 }, espera: { orads: 3 } },
+    { entrada: { meno: "pré-menopausa", tipo: "lesão de aspecto clássico benigno", classica: "hidrossalpinge", tam: 12 }, espera: { orads: 2 } },
+    { entrada: { meno: "pós-menopausa", tipo: "cisto multilocular de paredes lisas", tam: 8, cs: "com fluxo mínimo (escore de cor 2)" }, espera: { orads: 3 } },
+    { entrada: { meno: "pós-menopausa", tipo: "cisto multilocular de paredes lisas", tam: 12, cs: "com fluxo mínimo (escore de cor 2)" }, espera: { orads: 4 } },
+    { entrada: { meno: "pós-menopausa", tipo: "cisto multilocular de paredes lisas", tam: 5, cs: "com fluxo acentuado (escore de cor 4)" }, espera: { orads: 4 } },
+    { entrada: { meno: "pré-menopausa", tipo: "lesão sólida de contornos lisos", tam: 4, cs: "sem fluxo detectável (escore de cor 1)", conduta: true }, espera: { orads: 3 }, contem: "RM com escore O-RADS RM" },
+    { entrada: { meno: "pré-menopausa", tipo: "lesão sólida de contornos lisos", tam: 4, cs: "com fluxo moderado (escore de cor 3)", sombra: true }, espera: { orads: 3 } },
+    { entrada: { meno: "pré-menopausa", tipo: "lesão sólida de contornos lisos", tam: 4, cs: "com fluxo moderado (escore de cor 3)" }, espera: { orads: 4 } },
+    { entrada: { meno: "pré-menopausa", tipo: "lesão sólida de contornos lisos", tam: 4, cs: "com fluxo acentuado (escore de cor 4)", sombra: true }, espera: { orads: 5 } },
+    { entrada: { meno: "pós-menopausa", tipo: "cisto unilocular com componente sólido", tam: 5, pp: "componente sólido com menos de quatro projeções papilares (ou não papilar)" }, espera: { orads: 4 } },
+    { entrada: { meno: "pós-menopausa", tipo: "cisto unilocular com componente sólido", tam: 5, pp: "quatro ou mais projeções papilares" }, espera: { orads: 5 } },
+    { entrada: { meno: "pós-menopausa", tipo: "cisto bilocular ou multilocular com componente sólido", tam: 9, cs: "com fluxo mínimo (escore de cor 2)" }, espera: { orads: 4 } },
+    { entrada: { meno: "pós-menopausa", lado: "no ovário direito", tipo: "cisto bilocular ou multilocular com componente sólido", tam: 9, cs: "com fluxo moderado (escore de cor 3)", conduta: true }, espera: { orads: 5 },
+      contem: "Lesão anexial no ovário direito, alto risco de malignidade (50% ou mais) (O-RADS US 5)." },
+    { entrada: { meno: "pré-menopausa", tipo: "cisto simples", tam: 4, ascite: true }, espera: { orads: 5 } },
+    { entrada: { tipo: "cisto unilocular de parede interna irregular", tam: 3 }, espera: { orads: 3 } },
+    { entrada: { tipo: "avaliação incompleta" }, espera: { orads: 0 } }
+  ]
+});
+
+/* Calculadora própria: pancreatite aguda — coleções (Atlanta revisada 2012) e índice de gravidade tomográfico modificado (Mortele 2004). Conteúdo escrito a partir das publicações primárias. */
+(globalThis.tutuCalcs ||= []).push({
+  id: "pancreatite", titulo: "Pancreatite aguda — Atlanta 2012 e CTSI modificado", aba: "Plantão", grupo: "Abdome", modalidade: "TC",
+  palavras: "pancreatite aguda colecao pseudocisto necrose walled-off won cna cpaf atlanta mortele ctsi balthazar gravidade",
+  versao: "Atlanta revisada (Banks PA et al., Gut 2013) + CTSI modificado (Mortele KJ et al., AJR 2004)",
+  aviso: "Para TC com contraste na pancreatite aguda. Necrose e coleções só se definem bem após 72 h do início da dor; TC precoce subestima a necrose. A gravidade clínica (leve, moderadamente grave, grave) é definida por falência orgânica, não pela imagem.",
+  secoes: [
+    { id: "p", titulo: "Pâncreas (CTSI modificado)", campos: [
+      { id: "infl", rotulo: "Inflamação pancreática", tipo: "select", opcoes: [
+        { valor: "", rotulo: "—" },
+        { valor: "Pâncreas de aspecto tomográfico habitual", rotulo: "Normal (0)", pontos: 0 },
+        { valor: "Pâncreas com alterações intrínsecas (aumento volumétrico e/ou heterogeneidade), com ou sem densificação da gordura peripancreática", rotulo: "Alterações intrínsecas ± densificação (2)", pontos: 2 },
+        { valor: "Pâncreas com coleção pancreática ou peripancreática e/ou necrose da gordura peripancreática", rotulo: "Coleção ou necrose da gordura peripancreática (4)", pontos: 4 }] },
+      { id: "necr", rotulo: "Necrose do parênquima", tipo: "select", opcoes: [
+        { valor: "", rotulo: "—" },
+        { valor: "Não há sinais de necrose do parênquima pancreático", rotulo: "Ausente (0)", pontos: 0 },
+        { valor: "Área de necrose envolvendo até 30% do parênquima pancreático", rotulo: "≤ 30% (2)", pontos: 2 },
+        { valor: "Área de necrose envolvendo mais de 30% do parênquima pancreático", rotulo: "> 30% (4)", pontos: 4 }] },
+      { id: "extra", rotulo: "Complicações extrapancreáticas", tipo: "select", opcoes: [
+        { valor: "", rotulo: "Ausentes (0)", pontos: 0 }, { valor: "presentes", rotulo: "Presentes (2)", pontos: 2 }] },
+      { id: "quais", rotulo: "Quais", tipo: "multi", mostrarSe: { campo: "extra", igual: "presentes" }, opcoes: [
+        { valor: "derrame pleural", rotulo: "Derrame pleural" }, { valor: "ascite", rotulo: "Ascite" },
+        { valor: "complicação vascular (trombose venosa, pseudoaneurisma ou hemorragia)", rotulo: "Vascular" },
+        { valor: "complicação em órgão sólido (infarto, hemorragia ou coleção subcapsular)", rotulo: "Órgão sólido" },
+        { valor: "acometimento do tubo digestivo (espessamento parietal, íleo ou perfuração)", rotulo: "Tubo digestivo" }] }
+    ] },
+    { id: "c", titulo: "Coleção (Atlanta 2012)", campos: [
+      { id: "tempo", rotulo: "Tempo desde o início da dor", tipo: "select", opcoes: [
+        { valor: "", rotulo: "Sem coleção" }, { valor: "menos de 4 semanas", rotulo: "< 4 semanas" }, { valor: "4 semanas ou mais", rotulo: "≥ 4 semanas" }] },
+      { id: "cont", rotulo: "Conteúdo", tipo: "select", mostrarSe: { campo: "tempo", preenchido: true }, opcoes: [
+        { valor: "", rotulo: "—" },
+        { valor: "de conteúdo líquido homogêneo", rotulo: "Líquido homogêneo" },
+        { valor: "de conteúdo heterogêneo, com componentes não liquefeitos (debris/necrose)", rotulo: "Heterogêneo, com componente não líquido" }] },
+      { id: "intra", rotulo: "Componente intrapancreático (substitui parênquima)", tipo: "check", mostrarSe: { campo: "tempo", preenchido: true } },
+      { id: "parede", rotulo: "Parede", tipo: "select", mostrarSe: { campo: "tempo", preenchido: true }, opcoes: [
+        { valor: "", rotulo: "—" }, { valor: "sem parede definida", rotulo: "Sem parede definida" },
+        { valor: "com parede bem definida (encapsulada)", rotulo: "Encapsulada, parede bem definida" }] },
+      { id: "localc", rotulo: "Localização (ex.: na retrocavidade dos epíploos)", tipo: "texto", mostrarSe: { campo: "tempo", preenchido: true } },
+      { id: "c1", rotulo: "Dimensão 1", tipo: "numero", unidade: "cm", precisao: 1, mostrarSe: { campo: "tempo", preenchido: true } },
+      { id: "c2", rotulo: "Dimensão 2", tipo: "numero", unidade: "cm", precisao: 1, mostrarSe: { campo: "tempo", preenchido: true } },
+      { id: "c3", rotulo: "Dimensão 3", tipo: "numero", unidade: "cm", precisao: 1, mostrarSe: { campo: "tempo", preenchido: true } },
+      { id: "gas", rotulo: "Gás no interior (sugere infecção)", tipo: "check", mostrarSe: { campo: "tempo", preenchido: true } }
+    ] }
+  ],
+  calculos: [
+    { id: "pts", tipo: "soma-pontos", entradas: ["infl", "necr", "extra"] },
+    { id: "mctsi", tipo: "regras", regras: [
+      { quando: { todos: [{ campo: "infl", preenchido: true }, { campo: "necr", preenchido: true }, { campo: "pts", minimo: 10 }] }, resultado: 10 },
+      { quando: { todos: [{ campo: "infl", preenchido: true }, { campo: "necr", preenchido: true }, { campo: "pts", minimo: 8 }] }, resultado: 8 },
+      { quando: { todos: [{ campo: "infl", preenchido: true }, { campo: "necr", preenchido: true }, { campo: "pts", minimo: 6 }] }, resultado: 6 },
+      { quando: { todos: [{ campo: "infl", preenchido: true }, { campo: "necr", preenchido: true }, { campo: "pts", minimo: 4 }] }, resultado: 4 },
+      { quando: { todos: [{ campo: "infl", preenchido: true }, { campo: "necr", preenchido: true }, { campo: "pts", minimo: 2 }] }, resultado: 2 },
+      { quando: { todos: [{ campo: "infl", preenchido: true }, { campo: "necr", preenchido: true }] }, resultado: 0 }
+    ] },
+    { id: "grav", rotulo: "CTSI modificado", tipo: "regras", regras: [
+      { quando: { campo: "mctsi", minimo: 8 }, resultado: "grave" },
+      { quando: { campo: "mctsi", minimo: 4 }, resultado: "moderada" },
+      { quando: { campo: "mctsi", minimo: 0 }, resultado: "leve" }
+    ] },
+    { id: "classe", rotulo: "Atlanta", tipo: "regras", regras: [
+      { quando: { todos: [{ campo: "tempo", igual: "4 semanas ou mais" }, { campo: "parede", igual: "com parede bem definida (encapsulada)" },
+        { algum: [{ campo: "cont", igual: "de conteúdo heterogêneo, com componentes não liquefeitos (debris/necrose)" }, { campo: "intra", igual: true }] }] },
+        resultado: "necrose encapsulada (WON)" },
+      { quando: { todos: [{ campo: "cont", preenchido: true },
+        { algum: [{ campo: "cont", igual: "de conteúdo heterogêneo, com componentes não liquefeitos (debris/necrose)" }, { campo: "intra", igual: true }] }] },
+        resultado: "coleção necrótica aguda (CNA)" },
+      { quando: { todos: [{ campo: "tempo", igual: "4 semanas ou mais" }, { campo: "parede", igual: "com parede bem definida (encapsulada)" },
+        { campo: "cont", igual: "de conteúdo líquido homogêneo" }] }, resultado: "pseudocisto" },
+      { quando: { campo: "cont", igual: "de conteúdo líquido homogêneo" }, resultado: "coleção peripancreática aguda fluida (CPAF)" }
+    ] },
+    { id: "forma", tipo: "regras", regras: [
+      { quando: { algum: [{ campo: "necr", em: ["Área de necrose envolvendo até 30% do parênquima pancreático", "Área de necrose envolvendo mais de 30% do parênquima pancreático"] },
+        { campo: "classe", em: ["necrose encapsulada (WON)", "coleção necrótica aguda (CNA)"] }] }, resultado: "necrosante" },
+      { quando: { algum: [{ campo: "infl", preenchido: true }, { campo: "classe", preenchido: true }] }, resultado: "intersticial edematosa" }
+    ] },
+    { id: "volc", tipo: "formula", formula: "round(c1 * c2 * c3 * 0.52, 1)", entradas: ["c1", "c2", "c3"], precisao: 1 }
+  ],
+  frases: [
+    { modelo: "{{infl}}." },
+    { modelo: "{{necr}}." },
+    { modelo: "Complicações extrapancreáticas: {{quais}}." },
+    { modelo: "Coleção {{cont}}, {{parede}}." },
+    { modelo: "Apresenta componente intrapancreático.", quando: { campo: "intra", igual: true } },
+    { modelo: "Localiza-se {{localc}}." },
+    { modelo: "Mede {{c1}} × {{c2}} × {{c3}} cm (volume estimado de {{volc}} cm³)." },
+    { modelo: "Há gás de permeio na coleção.", quando: { campo: "gas", igual: true } }
+  ],
+  conclusao: [
+    { modelo: "Pancreatite aguda {{forma}}." },
+    { modelo: "Coleção com características de {{classe}}, segundo a classificação de Atlanta revisada." },
+    { modelo: "Gás no interior da coleção, sugestivo de infecção.", quando: { campo: "gas", igual: true } },
+    { modelo: "Índice de gravidade tomográfico modificado de {{mctsi}} pontos (pancreatite {{grav}})." }
+  ],
+  resumo: [
+    { titulo: "Formas morfológicas (Atlanta revisada)", itens: [
+      "Intersticial edematosa: pâncreas com realce homogêneo (ou levemente heterogêneo por edema), densificação peripancreática e eventual líquido.",
+      "Necrosante: necrose do parênquima e/ou do tecido peripancreático. A forma só com necrose peripancreática existe e tem prognóstico intermediário.",
+      "Necrose do parênquima = área sem realce. Pode demorar alguns dias para se definir: TC nas primeiras 72 h subestima." ] },
+    { titulo: "Coleções", tabela: { cabecalho: ["", "< 4 semanas (sem parede)", "≥ 4 semanas (encapsulada)"], linhas: [
+      ["Intersticial edematosa (só líquido)", "Coleção peripancreática aguda fluida (CPAF): homogênea, sem parede, extrapancreática, limitada pelos planos fasciais", "Pseudocisto: redondo/oval, líquido homogêneo, parede bem definida, sem componente não líquido"],
+      ["Necrosante (líquido + necrose)", "Coleção necrótica aguda (CNA): heterogênea, sem parede, intra e/ou extrapancreática", "Necrose encapsulada (WON): heterogênea, com parede bem definida, intra e/ou extrapancreática"] ] } },
+    { titulo: "CTSI modificado (Mortele 2004)", tabela: { cabecalho: ["Item", "Achado", "Pontos"], linhas: [
+      ["Inflamação", "Pâncreas normal", "0"],
+      ["Inflamação", "Alterações intrínsecas ± densificação da gordura peripancreática", "2"],
+      ["Inflamação", "Coleção pancreática/peripancreática ou necrose da gordura peripancreática", "4"],
+      ["Necrose", "Ausente / ≤ 30% / > 30%", "0 / 2 / 4"],
+      ["Extrapancreáticas", "Derrame pleural, ascite, vascular, órgão sólido ou tubo digestivo (uma ou mais)", "2"],
+      ["Total", "0–2 leve · 4–6 moderada · 8–10 grave", "0–10"] ] } },
+    { titulo: "Pegadinhas de plantão", itens: [
+      "Pseudocisto quase nunca é intrapancreático: coleção com componente dentro do pâncreas é necrótica (CNA ou WON) até prova em contrário.",
+      "TC subestima debris: na dúvida entre pseudocisto e WON, RM ou US mostram melhor os componentes não liquefeitos.",
+      "CPAF que persiste além de 4 semanas sem parede definida ainda é CPAF; os termos dependem da parede e do tempo.",
+      "Qualquer coleção pode ser estéril ou infectada; gás sugere infecção (ou fístula com o tubo digestivo), mas a ausência de gás não a exclui.",
+      "Use 'coleção' e o termo de Atlanta; evite 'abscesso pancreático' e 'flegmão', que saíram da classificação.",
+      "Procurar complicações vasculares: trombose esplênica/portal/mesentérica e pseudoaneurisma (esplênica, gastroduodenal)." ] }
+  ],
+  referencias: [
+    "Banks PA, Bollen TL, Dervenis C, et al. Classification of acute pancreatitis—2012: revision of the Atlanta classification and definitions by international consensus. Gut. 2013;62(1):102-111.",
+    "Mortele KJ, Wiesner W, Intriere L, et al. A modified CT severity index for evaluating acute pancreatitis: improved correlation with patient outcome. AJR Am J Roentgenol. 2004;183(5):1261-1265.",
+    "Thoeni RF. The revised Atlanta classification of acute pancreatitis: its importance for the radiologist and its effect on treatment. Radiology. 2012;262(3):751-764."
+  ],
+  casos: [
+    { entrada: { infl: "Pâncreas de aspecto tomográfico habitual", necr: "Não há sinais de necrose do parênquima pancreático" }, espera: { mctsi: 0, grav: "leve" } },
+    { entrada: { infl: "Pâncreas com alterações intrínsecas (aumento volumétrico e/ou heterogeneidade), com ou sem densificação da gordura peripancreática",
+      necr: "Não há sinais de necrose do parênquima pancreático" }, espera: { mctsi: 2, grav: "leve", forma: "intersticial edematosa" } },
+    { entrada: { infl: "Pâncreas com coleção pancreática ou peripancreática e/ou necrose da gordura peripancreática",
+      necr: "Não há sinais de necrose do parênquima pancreático", extra: "presentes", quais: ["derrame pleural"] }, espera: { mctsi: 6, grav: "moderada" } },
+    { entrada: { infl: "Pâncreas com coleção pancreática ou peripancreática e/ou necrose da gordura peripancreática",
+      necr: "Área de necrose envolvendo até 30% do parênquima pancreático" }, espera: { mctsi: 6, grav: "moderada", forma: "necrosante" } },
+    { entrada: { infl: "Pâncreas com coleção pancreática ou peripancreática e/ou necrose da gordura peripancreática",
+      necr: "Área de necrose envolvendo até 30% do parênquima pancreático", extra: "presentes", quais: ["ascite"] }, espera: { mctsi: 8, grav: "grave" } },
+    { entrada: { infl: "Pâncreas com coleção pancreática ou peripancreática e/ou necrose da gordura peripancreática",
+      necr: "Área de necrose envolvendo mais de 30% do parênquima pancreático", extra: "presentes", quais: ["derrame pleural", "ascite"] }, espera: { mctsi: 10, grav: "grave" },
+      contem: "Índice de gravidade tomográfico modificado de 10 pontos (pancreatite grave)." },
+    { entrada: { tempo: "menos de 4 semanas", cont: "de conteúdo líquido homogêneo", parede: "sem parede definida" }, espera: { classe: "coleção peripancreática aguda fluida (CPAF)", grav: "" },
+      naoContem: "Índice de gravidade" },
+    { entrada: { tempo: "4 semanas ou mais", cont: "de conteúdo líquido homogêneo", parede: "com parede bem definida (encapsulada)", c1: 8, c2: 6, c3: 5 }, espera: { classe: "pseudocisto", volc: 124.8 },
+      contem: "volume estimado de 124,8 cm³" },
+    { entrada: { tempo: "4 semanas ou mais", cont: "de conteúdo líquido homogêneo", parede: "sem parede definida" }, espera: { classe: "coleção peripancreática aguda fluida (CPAF)" } },
+    { entrada: { tempo: "4 semanas ou mais", cont: "de conteúdo líquido homogêneo", parede: "com parede bem definida (encapsulada)", intra: true }, espera: { classe: "necrose encapsulada (WON)", forma: "necrosante" } },
+    { entrada: { tempo: "menos de 4 semanas", cont: "de conteúdo heterogêneo, com componentes não liquefeitos (debris/necrose)", parede: "sem parede definida" }, espera: { classe: "coleção necrótica aguda (CNA)" } },
+    { entrada: { tempo: "4 semanas ou mais", cont: "de conteúdo heterogêneo, com componentes não liquefeitos (debris/necrose)", parede: "com parede bem definida (encapsulada)",
+      localc: "na retrocavidade dos epíploos", gas: true }, espera: { classe: "necrose encapsulada (WON)" }, contem: "Gás no interior da coleção, sugestivo de infecção." }
+  ]
+});
+
+/* Calculadora própria: critérios de US para perda gestacional precoce (SRU 2013). Conteúdo escrito a partir da publicação primária. */
+(globalThis.tutuCalcs ||= []).push({
+  id: "perda-gestacional", titulo: "Perda gestacional precoce — critérios de US (SRU)", aba: "Plantão", grupo: "Obstetrícia", modalidade: "US",
+  palavras: "gestacao inicial aborto embriao saco gestacional ccn bcf batimento obstetrica plantao",
+  versao: "Doubilet PM et al., NEJM 2013",
+  aviso: "Só para gestação intrauterina inicial em US transvaginal, com paciente hemodinamicamente estável. Critérios de certeza feitos para evitar falso-positivo: na dúvida, repetir o exame.",
+  secoes: [
+    { id: "g", titulo: "Exame atual", campos: [
+      { id: "ccn", rotulo: "CCN (embrião)", tipo: "numero", unidade: "mm", precisao: 1 },
+      { id: "bcf", rotulo: "Atividade cardíaca", tipo: "select", opcoes: [{ valor: "", rotulo: "—" }, { valor: "presente", rotulo: "Presente" }, { valor: "ausente", rotulo: "Ausente" }] },
+      { id: "dmsg", rotulo: "Diâmetro médio do saco (sem embrião)", tipo: "numero", unidade: "mm", precisao: 1 },
+      { id: "vitelino", rotulo: "Vesícula vitelínica", tipo: "select", opcoes: [{ valor: "", rotulo: "—" }, { valor: "presente", rotulo: "Presente" }, { valor: "ausente", rotulo: "Ausente" }] }
+    ] }
+  ],
+  calculos: [
+    { id: "criterio", rotulo: "Resultado", tipo: "regras", regras: [
+      { quando: { todos: [{ campo: "ccn", minimo: 7 }, { campo: "bcf", igual: "ausente" }] }, resultado: "diagnóstico de perda gestacional (CCN ≥ 7 mm sem atividade cardíaca)" },
+      { quando: { todos: [{ campo: "dmsg", minimo: 25 }, { nao: { campo: "ccn", preenchido: true } }] }, resultado: "diagnóstico de perda gestacional (saco ≥ 25 mm sem embrião)" },
+      { quando: { todos: [{ campo: "ccn", menor: 7 }, { campo: "bcf", igual: "ausente" }] }, resultado: "suspeito, mas não diagnóstico (CCN < 7 mm sem atividade cardíaca); repetir US em 7 a 10 dias" },
+      { quando: { todos: [{ campo: "dmsg", minimo: 16 }, { nao: { campo: "ccn", preenchido: true } }] }, resultado: "suspeito, mas não diagnóstico (saco de 16 a 24 mm sem embrião); repetir US em 7 a 14 dias" },
+      { quando: { campo: "bcf", igual: "presente" }, resultado: "gestação com atividade cardíaca embrionária" }
+    ] }
+  ],
+  frases: [
+    { modelo: "Embrião com comprimento cabeça-nádega de {{ccn}} mm e atividade cardíaca {{bcf}}." },
+    { modelo: "Saco gestacional com diâmetro médio de {{dmsg}} mm, sem embrião identificável.", quando: { nao: { campo: "ccn", preenchido: true } } },
+    { modelo: "Vesícula vitelínica {{vitelino}}." }
+  ],
+  conclusao: [
+    { modelo: "Gestação intrauterina: {{criterio}}." }
+  ],
+  resumo: [
+    { titulo: "Critérios diagnósticos (qualquer um)", itens: [
+      "CCN ≥ 7 mm sem atividade cardíaca.",
+      "Diâmetro médio do saco ≥ 25 mm sem embrião.",
+      "Ausência de embrião com batimento ≥ 2 semanas após US que mostrou saco sem vesícula vitelínica.",
+      "Ausência de embrião com batimento ≥ 11 dias após US que mostrou saco com vesícula vitelínica." ] },
+    { titulo: "Achados suspeitos (repetir US em 7–10 dias)", itens: [
+      "CCN < 7 mm sem atividade cardíaca; saco de 16–24 mm sem embrião.",
+      "Ausência de embrião com batimento 7–13 dias após saco sem vesícula, ou 7–10 dias após saco com vesícula.",
+      "Ausência de embrião ≥ 6 semanas após a última menstruação; âmnio vazio; vesícula vitelínica aumentada (> 7 mm).",
+      "Saco pequeno em relação ao embrião (DMSG − CCN < 5 mm)." ] },
+    { titulo: "Pegadinhas", itens: [
+      "β-hCG isolado não define viabilidade nem localização.",
+      "Medir o saco como média dos três diâmetros internos; CCN pelo maior comprimento do embrião, sem vesícula.",
+      "Bradicardia embrionária (< 100 bpm antes de 7 semanas) não é critério de perda, mas pede controle." ] }
+  ],
+  referencias: [
+    "Doubilet PM, Benson CB, Bourne T, et al. Diagnostic Criteria for Nonviable Pregnancy Early in the First Trimester. N Engl J Med. 2013;369(15):1443-1451."
+  ],
+  casos: [
+    { entrada: { ccn: 8, bcf: "ausente" }, espera: { criterio: "diagnóstico de perda gestacional (CCN ≥ 7 mm sem atividade cardíaca)" } },
+    { entrada: { ccn: 5, bcf: "ausente" }, espera: {}, contem: "suspeito" },
+    { entrada: { dmsg: 27 }, espera: { criterio: "diagnóstico de perda gestacional (saco ≥ 25 mm sem embrião)" } },
+    { entrada: { dmsg: 18 }, espera: {}, contem: "16 a 24 mm" },
+    { entrada: { ccn: 6, bcf: "presente" }, espera: { criterio: "gestação com atividade cardíaca embrionária" } }
+  ]
+});
+
+/* Calculadora própria: PI-RADS v2.1 (RM multiparamétrica da próstata). Conteúdo escrito a partir da diretriz primária do ACR/ESUR. */
+(globalThis.tutuCalcs ||= []).push({
+  id: "pirads", titulo: "PI-RADS v2.1 — RM de próstata", aba: "Calculadoras", grupo: "Pelve", modalidade: "RM",
+  palavras: "pirads pi-rads prostata rm multiparametrica zona periferica transicao difusao adc t2 dce volume densidade psa psad",
+  versao: "ACR/ESUR PI-RADS v2.1 (Turkbey B et al., Eur Urol 2019)",
+  aviso: "Para RM de próstata sem tratamento prévio. Não usar após prostatectomia, radioterapia, terapia focal ou hormonal (usar PI-RR/PI-QUAL conforme o caso). Lesão em zona central ou estroma fibromuscular anterior não segue diretamente as regras de zona periférica/transição.",
+  secoes: [
+    { id: "p", titulo: "Próstata e PSA", campos: [
+      { id: "ap", rotulo: "Anteroposterior", tipo: "numero", unidade: "cm", precisao: 1 },
+      { id: "ll", rotulo: "Laterolateral", tipo: "numero", unidade: "cm", precisao: 1 },
+      { id: "cc", rotulo: "Craniocaudal", tipo: "numero", unidade: "cm", precisao: 1 },
+      { id: "psa", rotulo: "PSA total", tipo: "numero", unidade: "ng/mL", precisao: 2 }
+    ] },
+    { id: "l", titulo: "Lesão índice", campos: [
+      { id: "zona", rotulo: "Zona", tipo: "select", opcoes: [
+        { valor: "", rotulo: "—" }, { valor: "na zona periférica", rotulo: "Periférica (DWI manda)" },
+        { valor: "na zona de transição", rotulo: "Transição (T2 manda)" }] },
+      { id: "lado", rotulo: "Lado", tipo: "select", opcoes: [
+        { valor: "[<>]", rotulo: "—" }, { valor: "à direita", rotulo: "Direita" }, { valor: "à esquerda", rotulo: "Esquerda" },
+        { valor: "bilateralmente", rotulo: "Bilateral" }, { valor: "na linha média", rotulo: "Linha média" }] },
+      { id: "nivel", rotulo: "Nível", tipo: "select", opcoes: [
+        { valor: "[<>]", rotulo: "—" }, { valor: "na base", rotulo: "Base" }, { valor: "no terço médio", rotulo: "Terço médio" },
+        { valor: "no ápice", rotulo: "Ápice" }] },
+      { id: "tam", rotulo: "Maior eixo (ADC na periférica, T2 na transição)", tipo: "numero", unidade: "mm" },
+      { id: "t2", rotulo: "T2 (zona de transição)", tipo: "select", mostrarSe: { campo: "zona", igual: "na zona de transição" }, opcoes: [
+        { valor: "", rotulo: "—" },
+        { valor: "zona de transição de aspecto habitual ou nódulo arredondado completamente encapsulado (nódulo típico)", rotulo: "1 — normal / nódulo típico encapsulado" },
+        { valor: "nódulo predominantemente encapsulado ou nódulo homogêneo circunscrito sem cápsula, ou área homogênea levemente hipointensa entre nódulos", rotulo: "2 — nódulo atípico / área leve entre nódulos" },
+        { valor: "área de sinal heterogêneo e margens obscurecidas", rotulo: "3 — heterogêneo, margens obscurecidas" },
+        { valor: "área lenticular ou não circunscrita, homogênea, moderadamente hipointensa", rotulo: "4/5 — lenticular/não circunscrita, moderadamente hipo (5 se ≥ 15 mm ou EEP)" }] },
+      { id: "dwi", rotulo: "Difusão (ADC + alto b)", tipo: "select", mostrarSe: { campo: "zona", preenchido: true }, opcoes: [
+        { valor: "", rotulo: "—" },
+        { valor: "sem alterações no mapa ADC e nas imagens de alto valor de b", rotulo: "1 — normal" },
+        { valor: "hipossinal linear ou em cunha no mapa ADC e/ou hipersinal linear ou em cunha nas imagens de alto valor de b", rotulo: "2 — linear/cunha" },
+        { valor: "hipossinal focal no mapa ADC e/ou hipersinal focal nas imagens de alto valor de b, acentuado em apenas um deles", rotulo: "3 — focal, acentuado em só um" },
+        { valor: "hipossinal focal acentuado no mapa ADC e hipersinal acentuado nas imagens de alto valor de b", rotulo: "4/5 — focal acentuado nos dois (5 se ≥ 15 mm ou EEP)" }] },
+      { id: "dce", rotulo: "Estudo dinâmico (DCE)", tipo: "select", mostrarSe: { campo: "zona", preenchido: true }, opcoes: [
+        { valor: "", rotulo: "Não realizado / biparamétrico" },
+        { valor: "realce precoce focal correspondente à lesão (DCE positivo)", rotulo: "Positivo (focal, precoce, casa com T2/DWI)" },
+        { valor: "sem realce precoce focal (DCE negativo)", rotulo: "Negativo (ou difuso / sem correspondência)" }] },
+      { id: "eep", rotulo: "Extensão extraprostática definida ou comportamento invasivo", tipo: "check", mostrarSe: { campo: "zona", preenchido: true } },
+      { id: "conduta", rotulo: "Incluir recomendação de conduta", tipo: "check" }
+    ] }
+  ],
+  calculos: [
+    { id: "vol", tipo: "formula", formula: "round(ap * ll * cc * 0.52, 1)", entradas: ["ap", "ll", "cc"], precisao: 1, rotulo: "Volume (cm³)" },
+    { id: "psad", tipo: "formula", formula: "round(psa / vol, 2)", entradas: ["psa", "vol"], precisao: 2, rotulo: "PSAD" },
+    { id: "cm", tipo: "formula", formula: "tam / 10", entradas: ["tam"], precisao: 1 },
+    { id: "dwis", tipo: "regras", regras: [
+      { quando: { todos: [{ campo: "dwi", igual: "hipossinal focal acentuado no mapa ADC e hipersinal acentuado nas imagens de alto valor de b" },
+        { algum: [{ campo: "tam", minimo: 15 }, { campo: "eep", igual: true }] }] }, resultado: 5 },
+      { quando: { campo: "dwi", igual: "hipossinal focal acentuado no mapa ADC e hipersinal acentuado nas imagens de alto valor de b" }, resultado: 4 },
+      { quando: { campo: "dwi", igual: "hipossinal focal no mapa ADC e/ou hipersinal focal nas imagens de alto valor de b, acentuado em apenas um deles" }, resultado: 3 },
+      { quando: { campo: "dwi", igual: "hipossinal linear ou em cunha no mapa ADC e/ou hipersinal linear ou em cunha nas imagens de alto valor de b" }, resultado: 2 },
+      { quando: { campo: "dwi", igual: "sem alterações no mapa ADC e nas imagens de alto valor de b" }, resultado: 1 }
+    ] },
+    { id: "t2s", tipo: "regras", regras: [
+      { quando: { todos: [{ campo: "t2", igual: "área lenticular ou não circunscrita, homogênea, moderadamente hipointensa" },
+        { algum: [{ campo: "tam", minimo: 15 }, { campo: "eep", igual: true }] }] }, resultado: 5 },
+      { quando: { campo: "t2", igual: "área lenticular ou não circunscrita, homogênea, moderadamente hipointensa" }, resultado: 4 },
+      { quando: { campo: "t2", igual: "área de sinal heterogêneo e margens obscurecidas" }, resultado: 3 },
+      { quando: { campo: "t2", igual: "nódulo predominantemente encapsulado ou nódulo homogêneo circunscrito sem cápsula, ou área homogênea levemente hipointensa entre nódulos" }, resultado: 2 },
+      { quando: { campo: "t2", igual: "zona de transição de aspecto habitual ou nódulo arredondado completamente encapsulado (nódulo típico)" }, resultado: 1 }
+    ] },
+    { id: "pirads", rotulo: "PI-RADS", tipo: "regras", regras: [
+      { quando: { todos: [{ campo: "zona", igual: "na zona periférica" }, { campo: "dwis", igual: 5 }] }, resultado: 5 },
+      { quando: { todos: [{ campo: "zona", igual: "na zona periférica" }, { campo: "dwis", igual: 4 }] }, resultado: 4 },
+      { quando: { todos: [{ campo: "zona", igual: "na zona periférica" }, { campo: "dwis", igual: 3 }, { campo: "dce", igual: "realce precoce focal correspondente à lesão (DCE positivo)" }] }, resultado: 4 },
+      { quando: { todos: [{ campo: "zona", igual: "na zona periférica" }, { campo: "dwis", igual: 3 }] }, resultado: 3 },
+      { quando: { todos: [{ campo: "zona", igual: "na zona periférica" }, { campo: "dwis", igual: 2 }] }, resultado: 2 },
+      { quando: { todos: [{ campo: "zona", igual: "na zona periférica" }, { campo: "dwis", igual: 1 }] }, resultado: 1 },
+      { quando: { todos: [{ campo: "zona", igual: "na zona de transição" }, { campo: "t2s", igual: 5 }] }, resultado: 5 },
+      { quando: { todos: [{ campo: "zona", igual: "na zona de transição" }, { campo: "t2s", igual: 4 }] }, resultado: 4 },
+      { quando: { todos: [{ campo: "zona", igual: "na zona de transição" }, { campo: "t2s", igual: 3 }, { campo: "dwis", igual: 5 }] }, resultado: 4 },
+      { quando: { todos: [{ campo: "zona", igual: "na zona de transição" }, { campo: "t2s", igual: 3 }] }, resultado: 3 },
+      { quando: { todos: [{ campo: "zona", igual: "na zona de transição" }, { campo: "t2s", igual: 2 }, { campo: "dwis", minimo: 4 }] }, resultado: 3 },
+      { quando: { todos: [{ campo: "zona", igual: "na zona de transição" }, { campo: "t2s", igual: 2 }] }, resultado: 2 },
+      { quando: { todos: [{ campo: "zona", igual: "na zona de transição" }, { campo: "t2s", igual: 1 }] }, resultado: 1 }
+    ] },
+    { id: "prob", tipo: "regras", regras: [
+      { quando: { campo: "pirads", igual: 5 }, resultado: "probabilidade muito alta" },
+      { quando: { campo: "pirads", igual: 4 }, resultado: "probabilidade alta" },
+      { quando: { campo: "pirads", igual: 3 }, resultado: "probabilidade intermediária" },
+      { quando: { campo: "pirads", igual: 2 }, resultado: "probabilidade baixa" },
+      { quando: { campo: "pirads", igual: 1 }, resultado: "probabilidade muito baixa" }
+    ] },
+    { id: "rec", tipo: "regras", regras: [
+      { quando: { campo: "pirads", minimo: 4 }, resultado: "considerar biópsia dirigida à lesão" },
+      { quando: { campo: "pirads", igual: 3 }, resultado: "decisão de biópsia individualizada, considerando a densidade do PSA e o contexto clínico" },
+      { quando: { campo: "pirads", maximo: 2 }, resultado: "achado de imagem não indica biópsia dirigida, devendo a conduta seguir o contexto clínico" }
+    ] }
+  ],
+  frases: [
+    { modelo: "Próstata com dimensões de {{ap}} × {{ll}} × {{cc}} cm, com volume estimado em {{vol}} cm³." },
+    { modelo: "Densidade do PSA estimada em {{psad}} ng/mL/cm³ (PSA total de {{psa}} ng/mL)." },
+    { modelo: "Lesão focal {{zona}}, {{lado}}, {{nivel}}, medindo {{cm}} cm." },
+    { modelo: "Em T2, caracteriza-se como {{t2}}." },
+    { modelo: "Na difusão, apresenta {{dwi}}." },
+    { modelo: "No estudo dinâmico, {{dce}}." },
+    { modelo: "Há sinais de extensão extraprostática.", quando: { campo: "eep", igual: true } }
+  ],
+  conclusao: [
+    { modelo: "Lesão {{zona}}, {{lado}}, {{nivel}}, com {{prob}} de câncer clinicamente significativo (PI-RADS {{pirads}})." },
+    { modelo: "Recomendação (PI-RADS v2.1): {{rec}}.", quando: { campo: "conduta", igual: true } }
+  ],
+  resumo: [
+    { titulo: "Regra de ouro", itens: [
+      "Zona periférica: a difusão define o escore. DCE positivo só serve para subir DWI 3 → PI-RADS 4.",
+      "Zona de transição: o T2 define o escore. T2 2 + DWI ≥ 4 → PI-RADS 3. T2 3 + DWI 5 → PI-RADS 4. DCE não entra na zona de transição.",
+      "Escores 4 e 5 (em DWI ou T2) se separam pelo tamanho: 5 se ≥ 1,5 cm ou extensão extraprostática/comportamento invasivo definido.",
+      "Biparamétrico (sem DCE): na periférica, DWI 3 fica PI-RADS 3." ] },
+    { titulo: "Difusão (periférica e transição)", tabela: { cabecalho: ["Escore", "Achado"], linhas: [
+      ["1", "Normal no ADC e no alto b"],
+      ["2", "Hipossinal linear ou em cunha no ADC e/ou hipersinal linear/em cunha no alto b"],
+      ["3", "Focal, distinto do fundo; acentuado no ADC ou no alto b, mas não nos dois"],
+      ["4", "Focal, acentuadamente hipo no ADC e hiper no alto b, < 1,5 cm"],
+      ["5", "Como 4, mas ≥ 1,5 cm ou extensão extraprostática/invasão definida"] ] } },
+    { titulo: "T2 na zona de transição (v2.1)", tabela: { cabecalho: ["Escore", "Achado"], linhas: [
+      ["1", "Zona de transição normal (rara) ou nódulo arredondado completamente encapsulado (nódulo típico)"],
+      ["2", "Nódulo predominantemente encapsulado, ou homogêneo circunscrito sem cápsula (atípico), ou área homogênea levemente hipointensa entre nódulos"],
+      ["3", "Sinal heterogêneo com margens obscurecidas; inclui o que não se encaixa em 2, 4 ou 5"],
+      ["4", "Lenticular ou não circunscrito, homogêneo, moderadamente hipointenso, < 1,5 cm"],
+      ["5", "Como 4, mas ≥ 1,5 cm ou extensão extraprostática/invasão definida"] ] } },
+    { titulo: "Categorias", tabela: { cabecalho: ["PI-RADS", "Probabilidade de câncer clinicamente significativo"], linhas: [
+      ["1", "Muito baixa (altamente improvável)"], ["2", "Baixa (improvável)"], ["3", "Intermediária (equívoca)"],
+      ["4", "Alta (provável)"], ["5", "Muito alta (altamente provável)"] ] } },
+    { titulo: "Volume e densidade do PSA", itens: [
+      "Volume pelo elipsoide: AP × LL × CC × 0,52 (π/6). AP e CC no sagital T2, LL no axial T2 (no maior eixo).",
+      "Densidade do PSA = PSA total ÷ volume (ng/mL/cm³). O valor de 0,15 é o corte mais usado na literatura para apoiar biópsia em PI-RADS 3, mas não é limiar oficial do PI-RADS.",
+      "Relatar até quatro lesões; a lesão índice é a de maior escore (ou a maior, se empatadas, ou a com extensão extraprostática)." ] },
+    { titulo: "Pegadinhas", itens: [
+      "DCE positivo = realce focal, precoce ou simultâneo ao tecido normal adjacente, que corresponde a achado suspeito em T2/DWI. Realce difuso ou sem correspondência é negativo.",
+      "Lesão na borda entre zonas: pontuar pela zona de origem mais provável e descrever a incerteza no laudo.",
+      "Lesões na zona central e no estroma fibromuscular anterior seguem critérios próprios; hipersinal simétrico em cunha na zona central na base é normal.",
+      "PI-RADS não traz conduta formal: biópsia é recomendada para 4–5 e individualizada para 3 (densidade do PSA, cinética, história, preferência)." ] }
+  ],
+  referencias: [
+    "Turkbey B, Rosenkrantz AB, Haider MA, et al. Prostate Imaging Reporting and Data System Version 2.1: 2019 Update of Prostate Imaging Reporting and Data System Version 2. Eur Urol. 2019;76(3):340-351.",
+    "Weinreb JC, Barentsz JO, Choyke PL, et al. PI-RADS Prostate Imaging – Reporting and Data System: 2015, Version 2. Eur Urol. 2016;69(1):16-40."
+  ],
+  casos: [
+    { entrada: { zona: "na zona periférica", dwi: "hipossinal focal no mapa ADC e/ou hipersinal focal nas imagens de alto valor de b, acentuado em apenas um deles", dce: "realce precoce focal correspondente à lesão (DCE positivo)" }, espera: { dwis: 3, pirads: 4 } },
+    { entrada: { zona: "na zona periférica", dwi: "hipossinal focal no mapa ADC e/ou hipersinal focal nas imagens de alto valor de b, acentuado em apenas um deles", dce: "sem realce precoce focal (DCE negativo)" }, espera: { pirads: 3 } },
+    { entrada: { zona: "na zona periférica", dwi: "hipossinal focal no mapa ADC e/ou hipersinal focal nas imagens de alto valor de b, acentuado em apenas um deles" }, espera: { pirads: 3 } },
+    { entrada: { zona: "na zona periférica", dwi: "hipossinal linear ou em cunha no mapa ADC e/ou hipersinal linear ou em cunha nas imagens de alto valor de b", dce: "realce precoce focal correspondente à lesão (DCE positivo)" }, espera: { pirads: 2 } },
+    { entrada: { zona: "na zona periférica", dwi: "hipossinal focal acentuado no mapa ADC e hipersinal acentuado nas imagens de alto valor de b", tam: 14 }, espera: { pirads: 4 } },
+    { entrada: { zona: "na zona periférica", dwi: "hipossinal focal acentuado no mapa ADC e hipersinal acentuado nas imagens de alto valor de b", tam: 15 }, espera: { pirads: 5 } },
+    { entrada: { zona: "na zona periférica", dwi: "hipossinal focal acentuado no mapa ADC e hipersinal acentuado nas imagens de alto valor de b", tam: 9, eep: true }, espera: { pirads: 5 } },
+    { entrada: { zona: "na zona de transição", t2: "nódulo predominantemente encapsulado ou nódulo homogêneo circunscrito sem cápsula, ou área homogênea levemente hipointensa entre nódulos", dwi: "hipossinal focal acentuado no mapa ADC e hipersinal acentuado nas imagens de alto valor de b", tam: 8 }, espera: { pirads: 3 } },
+    { entrada: { zona: "na zona de transição", t2: "nódulo predominantemente encapsulado ou nódulo homogêneo circunscrito sem cápsula, ou área homogênea levemente hipointensa entre nódulos", dwi: "hipossinal focal no mapa ADC e/ou hipersinal focal nas imagens de alto valor de b, acentuado em apenas um deles" }, espera: { pirads: 2 } },
+    { entrada: { zona: "na zona de transição", t2: "área de sinal heterogêneo e margens obscurecidas", dwi: "hipossinal focal acentuado no mapa ADC e hipersinal acentuado nas imagens de alto valor de b", tam: 16 }, espera: { dwis: 5, pirads: 4 } },
+    { entrada: { zona: "na zona de transição", t2: "área de sinal heterogêneo e margens obscurecidas", dwi: "hipossinal focal acentuado no mapa ADC e hipersinal acentuado nas imagens de alto valor de b", tam: 12, dce: "realce precoce focal correspondente à lesão (DCE positivo)" }, espera: { pirads: 3 } },
+    { entrada: { zona: "na zona de transição", t2: "área lenticular ou não circunscrita, homogênea, moderadamente hipointensa", dwi: "hipossinal focal acentuado no mapa ADC e hipersinal acentuado nas imagens de alto valor de b", tam: 15 }, espera: { pirads: 5 } },
+    { entrada: { ap: 5, ll: 4, cc: 4.5, psa: 6 }, espera: { vol: 46.8, psad: 0.13 }, contem: "volume estimado em 46,8 cm³" },
+    { entrada: { zona: "na zona periférica", lado: "à esquerda", nivel: "no terço médio", dwi: "hipossinal focal acentuado no mapa ADC e hipersinal acentuado nas imagens de alto valor de b", tam: 12, conduta: true }, espera: { pirads: 4 },
+      contem: "Lesão na zona periférica, à esquerda, no terço médio, com probabilidade alta de câncer clinicamente significativo (PI-RADS 4)." }
+  ]
+});
+
+/* Página de consulta própria: reação aguda ao meio de contraste (iodado e gadolínio). Conteúdo escrito a partir do manual ACR e dos cartões de reação do ACR. */
+(globalThis.tutuCalcs ||= []).push({
+  id: "reacao-contraste", titulo: "Reação aguda ao contraste — reconhecimento e conduta", aba: "Plantão", grupo: "Contraste", modalidade: "TC/RM",
+  palavras: "reacao alergica contraste iodado gadolinio anafilaxia adrenalina epinefrina urticaria broncoespasmo edema laringe vasovagal atropina pre medicacao prednisona hidrocortisona difenidramina plantao emergencia",
+  versao: "ACR Manual on Contrast Media 2026 e cartões de reação ACR (set/2026)",
+  aviso: "Resumo de consulta rápida. Na reação moderada ou grave, chame ajuda e siga o protocolo da instituição; confira concentração e dose antes de aspirar a adrenalina. Doses pediátricas que não constam abaixo devem ser tiradas da tabela pediátrica do manual ou com o pediatra.",
+  resumo: [
+    { titulo: "Primeiros passos (qualquer reação)", itens: [
+      "Pare a injeção, fique com o paciente e mantenha o acesso venoso.",
+      "Avalie via aérea, respiração, circulação, consciência; afira PA, FC e saturação.",
+      "Na reação moderada ou grave: chame ajuda/código, O2 por máscara 6–10 L/min, monitor e oxímetro.",
+      "Defina o padrão: pele isolada, via aérea (estridor = laringe; sibilo = brônquio), hipotensão com taquicardia (anafilaxia) ou com bradicardia (vasovagal)." ] },
+    { titulo: "Gravidade", tabela: { cabecalho: ["Gravidade", "Alérgica-símile", "Fisiológica"], linhas: [
+      ["Leve", "Urticária ou prurido localizados, edema cutâneo limitado, coriza, espirros, conjuntivite, \"coceira na garganta\"", "Náusea ou vômito breve, calor ou rubor transitório, cefaleia, tontura, ansiedade, gosto alterado, hipertensão leve, vasovagal que resolve sozinho"],
+      ["Moderada", "Urticária difusa, eritema difuso com sinais vitais estáveis, edema facial sem dispneia, aperto na garganta ou rouquidão sem dispneia, broncoespasmo com hipóxia leve ou ausente", "Vômitos persistentes, urgência hipertensiva, dor torácica isolada, vasovagal que precisa de tratamento e responde"],
+      ["Grave", "Edema difuso ou facial com dispneia, eritema difuso com hipotensão, edema laríngeo com estridor ou hipóxia, broncoespasmo com hipóxia importante, choque anafilático (hipotensão + taquicardia)", "Vasovagal refratário, arritmia, convulsão, emergência hipertensiva, edema pulmonar"] ] } },
+    { titulo: "Adrenalina — a droga que salva", tabela: { cabecalho: ["Via", "Adulto", "Criança"], linhas: [
+      ["IM, ampola 1 mg/mL (vasto lateral da coxa)", "0,3 mg = 0,3 mL; repetir a cada 5–15 min, até 1 mg no total", "0,01 mg/kg = 0,01 mL/kg, máximo 0,3 mg (0,3 mL) por dose; repetir a cada 5–15 min"],
+      ["Autoinjetor", "0,3 mg; pode repetir até 3 vezes", "15–30 kg: 0,15 mg; > 30 kg: 0,3 mg; < 15 kg: protocolo da instituição"],
+      ["IV, 0,1 mg/mL (1 ampola de 1 mg em 10 mL)", "1 mL = 0,1 mg, lento no soro correndo ou com flush; repetir a cada poucos minutos, até 1 mg no total", "0,1 mL/kg = 0,01 mg/kg, lento, máximo 1 mL (0,1 mg) por dose"] ] } },
+    { titulo: "Conduta por quadro — adulto", tabela: { cabecalho: ["Quadro", "Conduta"], linhas: [
+      ["Urticária leve", "Observar. Se incomodar: difenidramina 25–50 mg VO ou fexofenadina 180 mg VO"],
+      ["Urticária difusa ou progressiva", "Monitorar. Difenidramina 25–50 mg VO, IM ou IV (IV lenta em 1–2 min); se houver hipotensão ou dispneia, é anafilaxia → adrenalina"],
+      ["Broncoespasmo", "O2 6–10 L/min; β2-agonista inalatório 2 jatos, repetir até 3 vezes; moderado/grave ou sem resposta: adrenalina IM ou IV"],
+      ["Edema laríngeo (estridor)", "O2 6–10 L/min + adrenalina IM ou IV; chamar a emergência"],
+      ["Hipotensão + taquicardia (anafilaxia)", "Pernas elevadas > 60°, O2, SF 0,9% ou Ringer 1.000 mL rápido; se persistir: adrenalina (IV preferível no hipotenso); chamar a emergência"],
+      ["Hipotensão + bradicardia (vasovagal)", "Pernas elevadas, O2, SF 0,9% 1.000 mL rápido; se refratária: atropina 0,6–1 mg IV, repetir até 3 mg no total"],
+      ["Crise hipertensiva", "O2, monitorar; labetalol 20 mg IV lento (2 min), podendo dobrar a dose a cada 10 min; alternativa: nitroglicerina 0,4 mg SL a cada 5–10 min"],
+      ["Edema pulmonar", "Cabeceira elevada, O2; furosemida 20–40 mg IV lenta (2 min); chamar a emergência"],
+      ["Convulsão", "Decúbito lateral, aspirar, O2; lorazepam 2–4 mg IV lento (máx. 4 mg) ou benzodiazepínico IV do protocolo local"],
+      ["Hipoglicemia", "Se engole: 15 g de glicose VO (ou 2 sachês de açúcar, meio copo de suco). IV: glicose 50% 50 mL (25 g) em 2 min; sem acesso: glucagon 1 mg IM"],
+      ["Ansiedade / pânico", "Diagnóstico de exclusão: tranquilizar e monitorar até descartar hipóxia, hipotensão e hipoglicemia"] ] } },
+    { titulo: "Criança — doses além da adrenalina", tabela: { cabecalho: ["Droga", "Dose"], linhas: [
+      ["Difenidramina", "1 mg/kg VO, IM ou IV, máximo 50 mg"],
+      ["Soro fisiológico", "10–20 mL/kg em bolus, máximo 500–1.000 mL"],
+      ["Atropina (vasovagal refratário)", "0,02 mg/kg IV; dose total máxima de 1 mg em lactentes e crianças e 2 mg em adolescentes"],
+      ["β2-agonista", "2 jatos ou nebulização, repetir até 3 vezes"],
+      ["O2", "Máscara 6–10 L/min"] ] } },
+    { titulo: "Pré-medicação eletiva (alérgica-símile prévia ao mesmo grupo de contraste)", tabela: { cabecalho: ["Esquema", "Adulto", "Criança"], linhas: [
+      ["Oral (13 h)", "Prednisona 50 mg VO 13, 7 e 1 h antes ± difenidramina 50 mg 1 h antes", "Prednisona 0,5–0,7 mg/kg VO (máx. 50 mg) 13, 7 e 1 h antes + difenidramina 1 mg/kg (máx. 50 mg) 1 h antes"],
+      ["Oral (12 h)", "Metilprednisolona 32 mg VO 12 e 2 h antes ± difenidramina 50 mg 1 h antes", "—"],
+      ["Urgente (5 h; internado, PS, jejum)", "Hidrocortisona 200 mg IV 5 h e 1 h antes + difenidramina 50 mg IV 1 h antes", "Hidrocortisona 2 mg/kg IV (máx. 200 mg) 5 h e 1 h antes + difenidramina 1 mg/kg (máx. 50 mg) 1 h antes"] ] } },
+    { titulo: "Quem pré-medicar", itens: [
+      "Indicação principal: reação alérgica-símile prévia ao MESMO grupo (iodado → iodado; gadolínio → gadolínio).",
+      "Não pré-medicar por alergia a frutos do mar, iodo tópico (povidine), outros medicamentos ou reação fisiológica prévia (náusea, calor, vasovagal).",
+      "Trocar o agente dentro do grupo também reduz a recorrência e pode ser combinado com a pré-medicação.",
+      "Corticoide IV dado menos de 4–5 h antes provavelmente não protege; em emergência real, não atrase o exame por isso.",
+      "Pré-medicação não elimina o risco (reação de escape): mantenha a sala preparada e o paciente observado." ] },
+    { titulo: "O que deixar pronto na sala", itens: [
+      "Adrenalina 1 mg/mL (ampolas) e autoinjetores adulto e infantil; seringas de 1 mL e agulhas IM.",
+      "Fonte de O2, máscaras com reservatório adulto/infantil, ambu com máscaras de vários tamanhos, aspirador.",
+      "β2-agonista inalatório com espaçador; difenidramina; atropina; SF 0,9%/Ringer e equipos.",
+      "Glicose 50%, glucagon e glicosímetro; furosemida; anti-hipertensivo do protocolo; benzodiazepínico.",
+      "Esfigmomanômetro ou monitor, oxímetro de pulso, DEA/carro de parada acessível e número do código de emergência visível.",
+      "Tabela de doses por peso para crianças afixada na sala." ] },
+    { titulo: "Pegadinhas de plantão", itens: [
+      "Nunca injete adrenalina 1 mg/mL em bolus IV: na via IV use 0,1 mg/mL, devagar.",
+      "Corticoide e anti-histamínico não tratam anafilaxia: o tratamento é adrenalina, O2 e volume.",
+      "Difenidramina IV pode causar ou piorar hipotensão e dá sonolência: o paciente não deve dirigir depois.",
+      "Hipotensão com bradicardia sugere vasovagal; com taquicardia, anafilaxia. Usuário de betabloqueador pode ter anafilaxia sem taquicardia e responder pouco à adrenalina: acione a emergência cedo.",
+      "Reação a gadolínio é mais rara, mas tratada exatamente igual.",
+      "Depois de reação moderada ou grave: observar até estabilidade, registrar no prontuário (agente, dose, quadro, tratamento) e orientar o paciente a informar em exames futuros.",
+      "Reações tardias (cutâneas, de horas a dias) não entram neste fluxo e raramente são graves." ] }
+  ],
+  referencias: [
+    "ACR Committee on Drugs and Contrast Media. ACR Manual on Contrast Media. Reston (VA): American College of Radiology; 2026.",
+    "American College of Radiology. Contrast Reaction Card — Adult and Pediatric. Reston (VA): American College of Radiology; 2026."
+  ]
+});
+
+/* Calculadora própria: SINS — Spinal Instability Neoplastic Score. Conteúdo escrito a partir da publicação primária (Spine Oncology Study Group). */
+(globalThis.tutuCalcs ||= []).push({
+  id: "sins", titulo: "SINS — instabilidade vertebral neoplásica", aba: "Calculadoras", grupo: "MSK", modalidade: "TC/RM",
+  palavras: "sins instabilidade coluna vertebral metastase tumor neoplasia fratura patologica colapso cirurgia coluna",
+  versao: "Fisher CG et al., Spine 2010 (Spine Oncology Study Group)",
+  aviso: "Para lesão neoplásica da coluna (metástase, mieloma) avaliada em TC (preferencial para o padrão ósseo) e/ou RM. Não avalia compressão medular (use a escala de compressão epidural) nem se aplica a fratura osteoporótica ou traumática. A dor é dado clínico: sem ela, o escore fica incompleto.",
+  secoes: [
+    { id: "s", titulo: "Componentes", campos: [
+      { id: "nivel", rotulo: "Nível acometido (ex.: T12)", tipo: "texto" },
+      { id: "local", rotulo: "Localização", tipo: "select", opcoes: [
+        { valor: "", rotulo: "—" },
+        { valor: "juncional (occipital–C2, C7–T2, T11–L1 ou L5–S1)", rotulo: "Juncional (Occ–C2, C7–T2, T11–L1, L5–S1)", pontos: 3 },
+        { valor: "da coluna móvel (C3–C6 ou L2–L4)", rotulo: "Móvel (C3–C6, L2–L4)", pontos: 2 },
+        { valor: "semirrígido (T3–T10)", rotulo: "Semirrígida (T3–T10)", pontos: 1 },
+        { valor: "rígido (S2–S5)", rotulo: "Rígida (S2–S5)", pontos: 0 }] },
+      { id: "dor", rotulo: "Dor (dado clínico)", tipo: "select", opcoes: [
+        { valor: "", rotulo: "Não informada" },
+        { valor: "mecânica (alívio em decúbito e/ou piora com movimento ou carga)", rotulo: "Mecânica", pontos: 3 },
+        { valor: "ocasional, não mecânica", rotulo: "Ocasional, não mecânica", pontos: 1 },
+        { valor: "ausente", rotulo: "Sem dor", pontos: 0 }] },
+      { id: "lesao", rotulo: "Padrão ósseo", tipo: "select", opcoes: [
+        { valor: "", rotulo: "—" },
+        { valor: "lítico", rotulo: "Lítica", pontos: 2 },
+        { valor: "misto (lítico e blástico)", rotulo: "Mista", pontos: 1 },
+        { valor: "blástico", rotulo: "Blástica", pontos: 0 }] },
+      { id: "alinh", rotulo: "Alinhamento", tipo: "select", opcoes: [
+        { valor: "", rotulo: "—" },
+        { valor: "subluxação ou translação vertebral", rotulo: "Subluxação / translação", pontos: 4 },
+        { valor: "deformidade de novo (cifose ou escoliose)", rotulo: "Deformidade de novo", pontos: 2 },
+        { valor: "preservado", rotulo: "Normal", pontos: 0 }] },
+      { id: "colapso", rotulo: "Colapso do corpo vertebral", tipo: "select", opcoes: [
+        { valor: "", rotulo: "—" },
+        { valor: "colapso maior que 50% da altura", rotulo: "> 50%", pontos: 3 },
+        { valor: "colapso menor que 50% da altura", rotulo: "< 50%", pontos: 2 },
+        { valor: "sem colapso, com mais de 50% do corpo vertebral acometido", rotulo: "Sem colapso, > 50% do corpo acometido", pontos: 1 },
+        { valor: "sem colapso, com menos de 50% do corpo vertebral acometido", rotulo: "Nenhum dos anteriores", pontos: 0 }] },
+      { id: "post", rotulo: "Elementos posterolaterais (faceta, pedículo, articulação costovertebral: fratura ou substituição tumoral)", tipo: "select", opcoes: [
+        { valor: "", rotulo: "—" },
+        { valor: "acometimento bilateral", rotulo: "Bilateral", pontos: 3 },
+        { valor: "acometimento unilateral", rotulo: "Unilateral", pontos: 1 },
+        { valor: "sem acometimento", rotulo: "Nenhum", pontos: 0 }] },
+      { id: "conduta", rotulo: "Incluir recomendação de conduta", tipo: "check" }
+    ] }
+  ],
+  calculos: [
+    { id: "sins", rotulo: "SINS", tipo: "soma-pontos", entradas: ["local", "dor", "lesao", "alinh", "colapso", "post"] },
+    { id: "completo", tipo: "regras", regras: [
+      { quando: { todos: [{ campo: "local", preenchido: true }, { campo: "lesao", preenchido: true }, { campo: "alinh", preenchido: true },
+        { campo: "colapso", preenchido: true }, { campo: "post", preenchido: true }] }, resultado: "sim" }
+    ] },
+    { id: "faixa", tipo: "regras", regras: [
+      { quando: { todos: [{ campo: "completo", igual: "sim" }, { campo: "sins", minimo: 13 }] }, resultado: "instável" },
+      { quando: { todos: [{ campo: "completo", igual: "sim" }, { campo: "sins", minimo: 7 }] }, resultado: "potencialmente instável" },
+      { quando: { todos: [{ campo: "completo", igual: "sim" }, { campo: "sins", minimo: 0 }] }, resultado: "mecanicamente estável" }
+    ] },
+    { id: "rec", tipo: "regras", regras: [
+      { quando: { todos: [{ campo: "completo", igual: "sim" }, { campo: "sins", minimo: 7 }] }, resultado: "avaliação por cirurgião de coluna (SINS de 7 ou mais)" },
+      { quando: { todos: [{ campo: "completo", igual: "sim" }, { campo: "sins", minimo: 0 }] }, resultado: "lesão estável do ponto de vista mecânico; manejo conforme o contexto oncológico" }
+    ] }
+  ],
+  frases: [
+    { modelo: "Lesão vertebral de aspecto neoplásico em {{nivel}}, segmento {{local}}, de padrão {{lesao}}." },
+    { modelo: "Lesão vertebral de aspecto neoplásico em segmento {{local}}, de padrão {{lesao}}.", quando: { campo: "nivel", preenchido: false } },
+    { modelo: "Corpo vertebral com {{colapso}}." },
+    { modelo: "Alinhamento vertebral {{alinh}}.", quando: { campo: "alinh", igual: "preservado" } },
+    { modelo: "Observa-se {{alinh}}.", quando: { campo: "alinh", diferente: "preservado" } },
+    { modelo: "Elementos posterolaterais: {{post}}." },
+    { modelo: "Dor referida: {{dor}}." }
+  ],
+  conclusao: [
+    { modelo: "Lesão neoplásica vertebral em {{nivel}}, {{faixa}} (SINS {{sins}})." },
+    { modelo: "Lesão neoplásica vertebral {{faixa}} (SINS {{sins}}).", quando: { campo: "nivel", preenchido: false } },
+    { modelo: "Escore calculado sem o componente dor, não informado; dor mecânica acrescentaria até 3 pontos.", quando: { todos: [{ campo: "dor", preenchido: false }, { campo: "completo", igual: "sim" }] } },
+    { modelo: "Recomendação (SINS): {{rec}}.", quando: { todos: [{ campo: "conduta", igual: true }, { campo: "completo", igual: "sim" }] } }
+  ],
+  resumo: [
+    { titulo: "Componentes", tabela: { cabecalho: ["Componente", "Pontos"], linhas: [
+      ["Localização", "Juncional (Occ–C2, C7–T2, T11–L1, L5–S1) 3; móvel (C3–C6, L2–L4) 2; semirrígida (T3–T10) 1; rígida (S2–S5) 0"],
+      ["Dor", "Mecânica (melhora deitado e/ou piora com movimento/carga) 3; ocasional não mecânica 1; sem dor 0"],
+      ["Padrão ósseo", "Lítico 2; misto 1; blástico 0"],
+      ["Alinhamento", "Subluxação/translação 4; deformidade de novo (cifose/escoliose) 2; normal 0"],
+      ["Colapso do corpo", "Maior que 50% 3; menor que 50% 2; sem colapso com mais de 50% do corpo acometido 1; nenhum 0"],
+      ["Elementos posterolaterais", "Bilateral 3; unilateral 1; nenhum 0"] ] } },
+    { titulo: "Interpretação", tabela: { cabecalho: ["SINS", "Categoria", "Conduta"], linhas: [
+      ["0–6", "Estável", "Sem indicação de avaliação cirúrgica por instabilidade"],
+      ["7–12", "Potencialmente instável (indeterminado)", "Avaliação por cirurgião de coluna"],
+      ["13–18", "Instável", "Avaliação por cirurgião de coluna"] ] } },
+    { titulo: "Pegadinhas de plantão", itens: [
+      "Pontue cada nível isoladamente e reporte o mais grave; lesões contíguas podem ser avaliadas em conjunto.",
+      "Padrão ósseo e colapso são melhores na TC; a RM ajuda a medir a extensão no corpo e nos elementos posteriores.",
+      "Dor é o único componente clínico: se não informada, o escore fica subestimado em até 3 pontos e pode mudar de faixa (por exemplo, de 5 para 8).",
+      "Fratura ou substituição tumoral de faceta, pedículo ou articulação costovertebral conta como acometimento posterolateral; acometimento só da lâmina ou do processo espinhoso não conta.",
+      "SINS mede instabilidade mecânica, não compressão medular nem prognóstico oncológico." ] }
+  ],
+  referencias: [
+    "Fisher CG, DiPaola CP, Ryken TC, et al. A novel classification system for spinal instability in neoplastic disease: an evidence-based approach and expert consensus from the Spine Oncology Study Group. Spine (Phila Pa 1976). 2010;35(22):E1221-E1229.",
+    "Fourney DR, Frangou EM, Ryken TC, et al. Spinal instability neoplastic score: an analysis of reliability and validity from the Spine Oncology Study Group. J Clin Oncol. 2011;29(22):3072-3077."
+  ],
+  casos: [
+    { entrada: { nivel: "T6", local: "semirrígido (T3–T10)", dor: "ausente", lesao: "blástico", alinh: "preservado", colapso: "sem colapso, com menos de 50% do corpo vertebral acometido", post: "sem acometimento", conduta: true },
+      espera: { sins: 1, faixa: "mecanicamente estável" }, contem: "Lesão neoplásica vertebral em T6, mecanicamente estável (SINS 1)." },
+    { entrada: { local: "da coluna móvel (C3–C6 ou L2–L4)", dor: "ocasional, não mecânica", lesao: "misto (lítico e blástico)", alinh: "preservado", colapso: "colapso menor que 50% da altura", post: "sem acometimento" },
+      espera: { sins: 6, faixa: "mecanicamente estável" } },
+    { entrada: { local: "da coluna móvel (C3–C6 ou L2–L4)", dor: "ocasional, não mecânica", lesao: "lítico", alinh: "preservado", colapso: "colapso menor que 50% da altura", post: "sem acometimento", conduta: true },
+      espera: { sins: 7, faixa: "potencialmente instável" }, contem: "cirurgião de coluna" },
+    { entrada: { nivel: "L1", local: "juncional (occipital–C2, C7–T2, T11–L1 ou L5–S1)", dor: "mecânica (alívio em decúbito e/ou piora com movimento ou carga)", lesao: "lítico", alinh: "preservado", colapso: "colapso menor que 50% da altura", post: "acometimento unilateral" },
+      espera: { sins: 11, faixa: "potencialmente instável" } },
+    { entrada: { local: "juncional (occipital–C2, C7–T2, T11–L1 ou L5–S1)", dor: "mecânica (alívio em decúbito e/ou piora com movimento ou carga)", lesao: "lítico", alinh: "deformidade de novo (cifose ou escoliose)", colapso: "colapso menor que 50% da altura", post: "acometimento unilateral" },
+      espera: { sins: 13, faixa: "instável" } },
+    { entrada: { local: "juncional (occipital–C2, C7–T2, T11–L1 ou L5–S1)", dor: "mecânica (alívio em decúbito e/ou piora com movimento ou carga)", lesao: "lítico", alinh: "subluxação ou translação vertebral", colapso: "colapso maior que 50% da altura", post: "acometimento bilateral" },
+      espera: { sins: 18, faixa: "instável" } },
+    { entrada: { local: "da coluna móvel (C3–C6 ou L2–L4)", lesao: "lítico", alinh: "preservado", colapso: "colapso menor que 50% da altura", post: "sem acometimento" },
+      espera: { sins: 6, faixa: "mecanicamente estável" }, contem: "sem o componente dor" },
+    { entrada: { local: "da coluna móvel (C3–C6 ou L2–L4)", lesao: "lítico" }, espera: { faixa: "" } }
+  ]
+});
+
+/* Calculadora própria: ACR TI-RADS 2017 (nódulo tireoidiano, US). Conteúdo escrito a partir da diretriz primária (ACR). */
+(globalThis.tutuCalcs ||= []).push({
+  id: "tirads", titulo: "ACR TI-RADS 2017 — nódulo tireoidiano", aba: "Calculadoras", grupo: "Cabeça e pescoço", modalidade: "US",
+  palavras: "tireoide tireoidiano nodulo tirads ti-rads paaf puncao biopsia ultrassom acr pontos",
+  versao: "Tessler FN et al., J Am Coll Radiol 2017",
+  aviso: "Para nódulo tireoidiano em US de adulto. Não usar em linfonodo cervical, em nódulo já puncionado com citologia definitiva nem em câncer em vigilância ativa. A indicação de PAAF também depende do contexto clínico (irradiação prévia, história familiar, linfonodo suspeito).",
+  secoes: [
+    { id: "n", titulo: "Nódulo", campos: [
+      { id: "local", rotulo: "Localização", tipo: "select", opcoes: [
+        { valor: "", rotulo: "—" },
+        { valor: "no terço superior do lobo direito", rotulo: "LD superior" }, { valor: "no terço médio do lobo direito", rotulo: "LD médio" },
+        { valor: "no terço inferior do lobo direito", rotulo: "LD inferior" }, { valor: "no istmo", rotulo: "Istmo" },
+        { valor: "no terço superior do lobo esquerdo", rotulo: "LE superior" }, { valor: "no terço médio do lobo esquerdo", rotulo: "LE médio" },
+        { valor: "no terço inferior do lobo esquerdo", rotulo: "LE inferior" }] },
+      { id: "d1", rotulo: "Maior eixo", tipo: "numero", unidade: "cm", precisao: 1 },
+      { id: "d2", rotulo: "2º eixo (opcional)", tipo: "numero", unidade: "cm", precisao: 1 },
+      { id: "d3", rotulo: "3º eixo (opcional)", tipo: "numero", unidade: "cm", precisao: 1 }
+    ] },
+    { id: "c", titulo: "Características (pontos)", campos: [
+      { id: "comp", rotulo: "Composição", tipo: "select", opcoes: [
+        { valor: "", rotulo: "—" },
+        { valor: "cístico ou quase completamente cístico", rotulo: "Cístico / quase todo cístico", pontos: 0 },
+        { valor: "espongiforme", rotulo: "Espongiforme (sem somar o resto)", pontos: 0 },
+        { valor: "misto (sólido-cístico)", rotulo: "Misto sólido-cístico", pontos: 1 },
+        { valor: "sólido ou quase completamente sólido", rotulo: "Sólido / quase todo sólido", pontos: 2 },
+        { valor: "de composição indeterminada por calcificação", rotulo: "Não avaliável (calcificação)", pontos: 2 }] },
+      { id: "eco", rotulo: "Ecogenicidade", tipo: "select", mostrarSe: { campo: "comp", diferente: "espongiforme" }, opcoes: [
+        { valor: "", rotulo: "—" },
+        { valor: "anecoico", rotulo: "Anecoico", pontos: 0 },
+        { valor: "hiperecoico", rotulo: "Hiperecoico", pontos: 1 },
+        { valor: "isoecoico", rotulo: "Isoecoico", pontos: 1 },
+        { valor: "de ecogenicidade não avaliável", rotulo: "Não avaliável", pontos: 1 },
+        { valor: "hipoecoico", rotulo: "Hipoecoico", pontos: 2 },
+        { valor: "acentuadamente hipoecoico", rotulo: "Muito hipoecoico (< musculatura)", pontos: 3 }] },
+      { id: "forma", rotulo: "Forma (plano axial)", tipo: "select", mostrarSe: { campo: "comp", diferente: "espongiforme" }, opcoes: [
+        { valor: "mais largo que alto", rotulo: "Mais largo que alto", pontos: 0 },
+        { valor: "mais alto que largo", rotulo: "Mais alto que largo", pontos: 3 }] },
+      { id: "margem", rotulo: "Margens", tipo: "select", mostrarSe: { campo: "comp", diferente: "espongiforme" }, opcoes: [
+        { valor: "lisas", rotulo: "Lisas", pontos: 0 },
+        { valor: "mal definidas", rotulo: "Mal definidas", pontos: 0 },
+        { valor: "não avaliáveis", rotulo: "Não avaliáveis", pontos: 0 },
+        { valor: "lobuladas ou irregulares", rotulo: "Lobuladas / irregulares", pontos: 2 },
+        { valor: "com extensão extratireoidiana", rotulo: "Extensão extratireoidiana", pontos: 3 }] },
+      { id: "focos", rotulo: "Focos ecogênicos (todos os presentes)", tipo: "multi", mostrarSe: { campo: "comp", diferente: "espongiforme" }, opcoes: [
+        { valor: "artefatos em cauda de cometa grandes", rotulo: "Cauda de cometa grande", pontos: 0 },
+        { valor: "macrocalcificações", rotulo: "Macrocalcificações", pontos: 1 },
+        { valor: "calcificações periféricas (em casca)", rotulo: "Periféricas (em casca)", pontos: 2 },
+        { valor: "focos ecogênicos puntiformes", rotulo: "Puntiformes", pontos: 3 }] },
+      { id: "conduta", rotulo: "Incluir recomendação de conduta", tipo: "check" }
+    ] }
+  ],
+  calculos: [
+    { id: "pts", rotulo: "Pontos", tipo: "soma-pontos", entradas: ["comp", "eco", "forma", "margem", "focos"] },
+    { id: "tr", rotulo: "TI-RADS", tipo: "regras", regras: [
+      { quando: { campo: "comp", igual: "espongiforme" }, resultado: "TR1" },
+      { quando: { todos: [{ campo: "comp", preenchido: true }, { campo: "eco", preenchido: true }, { campo: "pts", minimo: 7 }] }, resultado: "TR5" },
+      { quando: { todos: [{ campo: "comp", preenchido: true }, { campo: "eco", preenchido: true }, { campo: "pts", minimo: 4 }] }, resultado: "TR4" },
+      { quando: { todos: [{ campo: "comp", preenchido: true }, { campo: "eco", preenchido: true }, { campo: "pts", igual: 3 }] }, resultado: "TR3" },
+      { quando: { todos: [{ campo: "comp", preenchido: true }, { campo: "eco", preenchido: true }, { campo: "pts", igual: 2 }] }, resultado: "TR2" },
+      { quando: { todos: [{ campo: "comp", preenchido: true }, { campo: "eco", preenchido: true }, { campo: "pts", maximo: 1 }] }, resultado: "TR1" }
+    ] },
+    { id: "nivel", tipo: "regras", regras: [
+      { quando: { campo: "tr", igual: "TR5" }, resultado: "altamente suspeito" },
+      { quando: { campo: "tr", igual: "TR4" }, resultado: "moderadamente suspeito" },
+      { quando: { campo: "tr", igual: "TR3" }, resultado: "levemente suspeito" },
+      { quando: { campo: "tr", igual: "TR2" }, resultado: "não suspeito" },
+      { quando: { campo: "tr", igual: "TR1" }, resultado: "benigno" }
+    ] },
+    { id: "rec", tipo: "regras", regras: [
+      { quando: { todos: [{ campo: "tr", igual: "TR5" }, { campo: "d1", minimo: 1 }] }, resultado: "PAAF (TR5 com 1,0 cm ou mais)" },
+      { quando: { todos: [{ campo: "tr", igual: "TR5" }, { campo: "d1", minimo: 0.5 }] }, resultado: "controle ultrassonográfico anual por até 5 anos (TR5 entre 0,5 e 0,9 cm)" },
+      { quando: { todos: [{ campo: "tr", igual: "TR5" }, { campo: "d1", menor: 0.5 }] }, resultado: "sem indicação de PAAF ou de seguimento pelo tamanho (TR5 menor que 0,5 cm)" },
+      { quando: { todos: [{ campo: "tr", igual: "TR4" }, { campo: "d1", minimo: 1.5 }] }, resultado: "PAAF (TR4 com 1,5 cm ou mais)" },
+      { quando: { todos: [{ campo: "tr", igual: "TR4" }, { campo: "d1", minimo: 1 }] }, resultado: "controle ultrassonográfico em 1, 2, 3 e 5 anos (TR4 entre 1,0 e 1,4 cm)" },
+      { quando: { todos: [{ campo: "tr", igual: "TR4" }, { campo: "d1", menor: 1 }] }, resultado: "sem indicação de PAAF ou de seguimento pelo tamanho (TR4 menor que 1,0 cm)" },
+      { quando: { todos: [{ campo: "tr", igual: "TR3" }, { campo: "d1", minimo: 2.5 }] }, resultado: "PAAF (TR3 com 2,5 cm ou mais)" },
+      { quando: { todos: [{ campo: "tr", igual: "TR3" }, { campo: "d1", minimo: 1.5 }] }, resultado: "controle ultrassonográfico em 1, 3 e 5 anos (TR3 entre 1,5 e 2,4 cm)" },
+      { quando: { todos: [{ campo: "tr", igual: "TR3" }, { campo: "d1", menor: 1.5 }] }, resultado: "sem indicação de PAAF ou de seguimento pelo tamanho (TR3 menor que 1,5 cm)" },
+      { quando: { campo: "tr", em: ["TR1", "TR2"] }, resultado: "sem indicação de PAAF ou de seguimento" }
+    ] }
+  ],
+  frases: [
+    { modelo: "Nódulo {{comp}} {{local}}, medindo {{d1}} x {{d2}} x {{d3}} cm.", quando: { todos: [{ campo: "d2", preenchido: true }, { campo: "d3", preenchido: true }] } },
+    { modelo: "Nódulo {{comp}} {{local}}, medindo {{d1}} cm no maior eixo.", quando: { nao: { todos: [{ campo: "d2", preenchido: true }, { campo: "d3", preenchido: true }] } } },
+    { modelo: "Nódulo tireoidiano {{comp}}, medindo {{d1}} cm no maior eixo.", quando: { nao: { campo: "local", preenchido: true } } },
+    { modelo: "Apresenta-se {{eco}}, {{forma}}, com margens {{margem}}." },
+    { modelo: "Focos ecogênicos: {{focos}}." },
+    { modelo: "Sem focos ecogênicos.", quando: { todos: [{ campo: "focos", preenchido: false }, { campo: "comp", diferente: "espongiforme" }] } }
+  ],
+  conclusao: [
+    { modelo: "Nódulo tireoidiano {{nivel}} {{local}} (ACR TI-RADS {{tr}}, {{pts}} pontos)." },
+    { modelo: "Nódulo tireoidiano {{nivel}} (ACR TI-RADS {{tr}}, {{pts}} pontos).", quando: { nao: { campo: "local", preenchido: true } } },
+    { modelo: "Recomendação (ACR TI-RADS): {{rec}}.", quando: { campo: "conduta", igual: true } }
+  ],
+  resumo: [
+    { titulo: "Pontuação", tabela: { cabecalho: ["Característica", "0", "1", "2", "3"], linhas: [
+      ["Composição", "Cístico/quase todo cístico; espongiforme", "Misto sólido-cístico", "Sólido/quase todo sólido (ou não avaliável por calcificação)", "—"],
+      ["Ecogenicidade", "Anecoico", "Hiper/isoecoico (ou não avaliável)", "Hipoecoico", "Muito hipoecoico (menos que a musculatura pré-tireoidiana)"],
+      ["Forma", "Mais largo que alto", "—", "—", "Mais alto que largo (no plano axial)"],
+      ["Margens", "Lisas; mal definidas; não avaliáveis", "—", "Lobuladas/irregulares", "Extensão extratireoidiana"],
+      ["Focos ecogênicos (somam)", "Nenhum; cauda de cometa grande", "Macrocalcificação", "Periférica (em casca)", "Puntiformes"] ] } },
+    { titulo: "Níveis e conduta", tabela: { cabecalho: ["Nível", "Pontos", "PAAF se", "Seguimento se"], linhas: [
+      ["TR1 benigno", "0", "Não", "Não"],
+      ["TR2 não suspeito", "2", "Não", "Não"],
+      ["TR3 levemente suspeito", "3", "≥ 2,5 cm", "≥ 1,5 cm: US em 1, 3 e 5 anos"],
+      ["TR4 moderadamente suspeito", "4–6", "≥ 1,5 cm", "≥ 1,0 cm: US em 1, 2, 3 e 5 anos"],
+      ["TR5 altamente suspeito", "≥ 7", "≥ 1,0 cm", "≥ 0,5 cm: US anual por até 5 anos"] ] } },
+    { titulo: "Regras práticas", itens: [
+      "Espongiforme (mais de 50% de pequenos espaços císticos) vale 0 e não soma mais nada; focos ecogênicos pequenos dentro dele não são suspeitos.",
+      "Nódulo cístico/quase todo cístico também vale 0 de composição; nódulo misto ou sólido sempre soma pelo menos 2 (composição + ecogenicidade). Total de 1 ponto não existe na tabela original e aqui é tratado como TR1 (revise os campos se aparecer).",
+      "Mais alto que largo: medido no plano axial (AP maior que o transverso).",
+      "Tamanho para conduta = maior dimensão em qualquer plano.",
+      "Puncione no máximo dois nódulos por paciente, escolhendo os de maior pontuação que preencham critério (não necessariamente os maiores).",
+      "Crescimento significativo: aumento de 20% em pelo menos duas dimensões com mínimo de 2 mm, ou de 50% no volume. Compare com o exame mais antigo, não só com o último.",
+      "Se o nível TR subir no controle, o próximo US é em 1 ano. Nódulo inalterado por 5 anos pode sair do seguimento. Intervalos menores que 1 ano não são indicados (salvo câncer em vigilância ativa)." ] }
+  ],
+  referencias: [
+    "Tessler FN, Middleton WD, Grant EG, et al. ACR Thyroid Imaging, Reporting and Data System (TI-RADS): White Paper of the ACR TI-RADS Committee. J Am Coll Radiol. 2017;14(5):587-595.",
+    "Grant EG, Tessler FN, Hoang JK, et al. Thyroid Ultrasound Reporting Lexicon: White Paper of the ACR Thyroid Imaging, Reporting and Data System (TIRADS) Committee. J Am Coll Radiol. 2015;12(12 Pt A):1272-1279."
+  ],
+  casos: [
+    { entrada: { comp: "espongiforme", local: "no terço médio do lobo direito", d1: 2.8 }, espera: { tr: "TR1", pts: 0 }, contem: "(ACR TI-RADS TR1, 0 pontos)." },
+    { entrada: { comp: "cístico ou quase completamente cístico", eco: "anecoico", d1: 1.2 }, espera: { tr: "TR1", pts: 0 }, contem: "Nódulo tireoidiano benigno (ACR TI-RADS TR1, 0 pontos)." },
+    { entrada: { comp: "misto (sólido-cístico)", eco: "isoecoico", d1: 3 }, espera: { tr: "TR2", pts: 2 } },
+    { entrada: { comp: "sólido ou quase completamente sólido", eco: "isoecoico", d1: 2.5, conduta: true }, espera: { tr: "TR3", pts: 3, rec: "PAAF (TR3 com 2,5 cm ou mais)" } },
+    { entrada: { comp: "sólido ou quase completamente sólido", eco: "isoecoico", d1: 2.4 }, espera: { tr: "TR3", rec: "controle ultrassonográfico em 1, 3 e 5 anos (TR3 entre 1,5 e 2,4 cm)" } },
+    { entrada: { comp: "sólido ou quase completamente sólido", eco: "hipoecoico", d1: 1.5 }, espera: { tr: "TR4", pts: 4, rec: "PAAF (TR4 com 1,5 cm ou mais)" } },
+    { entrada: { comp: "sólido ou quase completamente sólido", eco: "hipoecoico", focos: ["macrocalcificações"], d1: 1.2 }, espera: { tr: "TR4", pts: 5, rec: "controle ultrassonográfico em 1, 2, 3 e 5 anos (TR4 entre 1,0 e 1,4 cm)" } },
+    { entrada: { comp: "sólido ou quase completamente sólido", eco: "hipoecoico", margem: "lobuladas ou irregulares", focos: ["focos ecogênicos puntiformes"], d1: 1.0, d2: 0.8, d3: 0.9, local: "no terço inferior do lobo esquerdo", conduta: true },
+      espera: { tr: "TR5", pts: 9 }, contem: "medindo 1 x 0,8 x 0,9 cm" },
+    { entrada: { comp: "sólido ou quase completamente sólido", eco: "acentuadamente hipoecoico", forma: "mais alto que largo", d1: 0.7 }, espera: { tr: "TR5", pts: 8, rec: "controle ultrassonográfico anual por até 5 anos (TR5 entre 0,5 e 0,9 cm)" } },
+    { entrada: { comp: "sólido ou quase completamente sólido", eco: "hipoecoico", forma: "mais alto que largo", d1: 0.4 }, espera: { tr: "TR5", rec: "sem indicação de PAAF ou de seguimento pelo tamanho (TR5 menor que 0,5 cm)" } },
+    { entrada: { comp: "misto (sólido-cístico)", eco: "hipoecoico", focos: ["artefatos em cauda de cometa grandes", "calcificações periféricas (em casca)"], d1: 2 }, espera: { tr: "TR4", pts: 5 }, contem: "Focos ecogênicos: artefatos em cauda de cometa grandes, calcificações periféricas (em casca)." }
+  ]
+});
+
+/* Calculadoras inteligentes inline na folha: gatilho por autotexto/atalho, Enter avalia e preenche Achados + Conclusão. */
+(function (root) {
+  "use strict";
+
+  const NOMES = {
+    lirads: "LI-RADS v2018",
+    bosniak: "Bosniak v2019",
+    fleischner: "Fleischner 2017",
+    tirads: "ACR TI-RADS",
+    washout: "Washout Adrenal",
+    aorta: "Aneurisma de Aorta (SVS)",
+    abc2: "Hematoma ABC/2",
+    tep: "TEP · Relação VD/VE"
+  };
+
+  function fold(s) {
+    return String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  }
+
+  function num(v) {
+    if (v === null || v === undefined) return null;
+    const n = parseFloat(String(v).replace(",", "."));
+    return Number.isFinite(n) ? n : null;
+  }
+
+  function br(n, d = 1) {
+    return Number(n).toLocaleString("pt-BR", { minimumFractionDigits: d, maximumFractionDigits: d });
+  }
+
+  function temNegacao(f, rxTermo) {
+    const m = f.match(rxTermo);
+    if (!m) return { sim: false, nao: false };
+    const antes = f.slice(Math.max(0, m.index - 28), m.index);
+    const neg = /\b(sem|ausencia de|ausente|nao ha|nao apresenta|nao exibe|negativ[oa] para)\s*$/.test(antes);
+    return { sim: !neg, nao: neg };
+  }
+
+  function detectarGatilho(texto) {
+    const raw = String(texto || "").trim();
+    const f = fold(raw);
+    const m = f.match(/^(?:autotexto\s+)?@?(li-?rads|bosniak|ti-?rads|fleischner|washout|adrenal|aorta|abc2|abc\/2|hematoma|tep)\b(?:\s*[:\-–]\s*|\s+|$)/);
+    if (!m) return null;
+    const tok = m[1].replace(/[^a-z0-9]/g, "");
+    const mapa = {
+      lirads: "lirads",
+      bosniak: "bosniak",
+      tirads: "tirads",
+      fleischner: "fleischner",
+      washout: "washout",
+      adrenal: "washout",
+      aorta: "aorta",
+      abc2: "abc2",
+      hematoma: "abc2",
+      tep: "tep"
+    };
+    const tipo = mapa[tok];
+    if (!tipo) return null;
+    const resto = raw.slice(m[0].length).trim();
+    return { tipo, resto };
+  }
+
+  function extrairTamanhoMm(f) {
+    const m = f.match(/(\d+(?:[.,]\d+)?)\s*(mm|milimetros?|cm|centimetros?)\b/);
+    if (!m) return null;
+    const v = num(m[1]);
+    if (v === null) return null;
+    return /^c/.test(m[2]) ? Math.round(v * 10 * 10) / 10 : v;
+  }
+
+  function avaliarLirads(texto) {
+    const f = fold(texto);
+    const segM = f.match(/\b(?:seg(?:mento)?s?)\s*(viii|vii|vi|iv[ab]?|v|iii|ii|i|[1-8])\b/);
+    const seg = segM ? segM[1].toUpperCase() : null;
+    const mm = extrairTamanhoMm(f);
+
+    const tiv = temNegacao(f, /\b(trombo tumoral|invasao vascular|invasao de veia|trombo na veia|lr-?tiv)\b/);
+    const lrm = temNegacao(f, /\b(alvo|targetoid|realce em anel|rim aphe|lavagem periferica|washout periferico|realce central tardio|lr-?m)\b/);
+    const aphe = temNegacao(f, /\b(hiper-?realce arterial|realce arterial|hipervascular|aphe|realca na arterial|hiperatenua\w* na arterial)\b/);
+    const wash = temNegacao(f, /\b(washout|wash-?out|lavagem|clareamento|hipo-?realce\s+(?:na\s+)?(?:portal|tardi[ao]))\b/);
+    const caps = temNegacao(f, /\b(capsula(?:\s+realcante)?|pseudocapsula)\b/);
+    const cresc = temNegacao(f, /\b(crescimento limiar|aumento\s*(?:>=|maior|superior)?\s*50%|cresceu\s*(?:>=|mais de)?\s*50%)\b/);
+
+    const auxMalig = [
+      /\brestricao\s+(?:a\s+)?difusao\b|\bdifusao restrita\b/,
+      /\bhipersinal\s+(?:em\s+)?t2\b/,
+      /\bgordura\s+intralesional\b/,
+      /\bnodulo em nodulo\b/,
+      /\bmosaico\b/,
+      /\bhemorragia\b/,
+      /\brealce em coroa\b/
+    ].filter(rx => temNegacao(f, rx).sim).length;
+
+    const auxBenign = [
+      /\bestabilidade\b|\bestavel\b/,
+      /\breducao de tamanho\b|\bdiminuiu\b/,
+      /\bvasos atravessando\b/
+    ].filter(rx => temNegacao(f, rx).sim).length;
+
+    const maiores = [wash.sim, caps.sim, cresc.sim].filter(Boolean).length;
+
+    let cat = "LR-3";
+    let incertoTamanho = false;
+    if (tiv.sim) {
+      cat = "LR-TIV";
+    } else if (lrm.sim) {
+      cat = "LR-M";
+    } else if (!aphe.sim) {
+      if (mm !== null && mm < 20) cat = maiores >= 2 ? "LR-4" : "LR-3";
+      else if (mm !== null && mm >= 20) cat = maiores >= 1 ? "LR-4" : "LR-3";
+      else { cat = maiores >= 2 ? "LR-4" : "LR-3"; incertoTamanho = true; }
+    } else {
+      if (mm !== null && mm < 10) cat = maiores >= 1 ? "LR-4" : "LR-3";
+      else if (mm !== null && mm < 20) {
+        if (maiores === 0) cat = "LR-3";
+        else if (wash.sim || cresc.sim || maiores >= 2) cat = "LR-5";
+        else cat = "LR-4";
+      } else if (mm !== null && mm >= 20) {
+        cat = maiores >= 1 ? "LR-5" : "LR-4";
+      } else {
+        cat = (wash.sim || cresc.sim || maiores >= 2) ? "LR-4/LR-5" : "LR-3/LR-4";
+        incertoTamanho = true;
+      }
+    }
+
+    // Auxiliares nunca elevam para LR-5
+    if (!tiv.sim && !lrm.sim && !incertoTamanho) {
+      if (auxMalig > 0 && auxBenign === 0 && cat === "LR-3") cat = "LR-4";
+      else if (auxBenign > 0 && auxMalig === 0 && cat === "LR-4") cat = "LR-3";
+      else if (auxBenign > 0 && auxMalig === 0 && cat === "LR-3") cat = "LR-2";
+    }
+
+    const locStr = seg ? ` no segmento hepático ${seg}` : "";
+    const tamStr = mm !== null ? (mm >= 10 ? `, medindo ${br(mm / 10, 1)} cm` : `, medindo ${br(mm, 0)} mm`) : "";
+    const feats = [];
+    if (aphe.sim) feats.push("hiper-realce na fase arterial (não periférico)");
+    else if (aphe.nao) feats.push("sem hiper-realce arterial");
+    if (wash.sim) feats.push("lavagem (washout) nas fases portal/tardia");
+    else if (wash.nao) feats.push("sem lavagem nas fases tardias");
+    if (caps.sim) feats.push("cápsula realçante");
+    if (cresc.sim) feats.push("crescimento limiar");
+    if (lrm.sim) feats.push("aspecto em alvo (targetoid)");
+    if (tiv.sim) feats.push("invasão vascular tumoral associada");
+
+    const fraseAchado = `Nódulo hepático${locStr}${tamStr}${feats.length ? ", apresentando " + feats.join(", ") : ""} (${cat}).`;
+    const fraseConclusao = `Nódulo hepático${locStr}${tamStr}, compatível com categoria ${cat} (LI-RADS v2018).`;
+
+    const faltando = [];
+    const podeMudar = [];
+    const chips = [];
+
+    if (!seg) {
+      faltando.push("Segmento hepático (I–VIII).");
+      chips.push({ label: "+ Segmento", add: "no segmento " });
+    }
+    if (mm === null) {
+      faltando.push("Diâmetro da lesão (corte de 10 mm e 20 mm define LR-3/4/5).");
+      chips.push({ label: "+ Medida (mm)", add: "medindo 15 mm" });
+    }
+    if (!aphe.sim && !aphe.nao && !tiv.sim && !lrm.sim) {
+      faltando.push("Comportamento na fase arterial (APHE).");
+      podeMudar.push("Hiper-realce arterial (APHE) pode elevar a categoria para LR-4 ou LR-5.");
+      chips.push({ label: "+ Hiper-realce arterial", add: "com hiper-realce arterial" });
+      chips.push({ label: "+ Sem hiper-realce", add: "sem hiper-realce arterial" });
+    }
+    if (!wash.sim && !wash.nao && !tiv.sim && !lrm.sim) {
+      faltando.push("Presença ou ausência de washout na portal/tardia.");
+      if (aphe.sim) podeMudar.push("Washout confirma LR-5 em lesões ≥ 10 mm com APHE.");
+      chips.push({ label: "+ Washout", add: "com washout" });
+      chips.push({ label: "+ Sem washout", add: "sem washout" });
+    }
+    if (!caps.sim && !caps.nao && !tiv.sim && !lrm.sim && cat !== "LR-5") {
+      podeMudar.push("Cápsula realçante é critério maior e pode elevar de LR-3 para LR-4/5.");
+      chips.push({ label: "+ Cápsula realçante", add: "com cápsula realçante" });
+    }
+    if (cat === "LR-3" && !auxMalig) {
+      podeMudar.push("Restrição à difusão ou hipersinal em T2 pode elevar LR-3 para LR-4 (não para LR-5).");
+      chips.push({ label: "+ Restrição difusão", add: "com restrição à difusão" });
+    }
+    if (!tiv.sim && !tiv.nao) {
+      faltando.push("Citar ausência de trombo tumoral vascular (exclui LR-TIV).");
+      chips.push({ label: "+ Sem trombo tumoral", add: "sem trombo tumoral" });
+    }
+
+    return {
+      tipo: "lirads",
+      nome: NOMES.lirads,
+      categoria: cat,
+      fraseAchado,
+      fraseConclusao,
+      detectados: feats,
+      faltando,
+      podeMudar,
+      chips
+    };
+  }
+
+  function avaliarBosniak(texto) {
+    const f = fold(texto);
+    const lado = /\bdireit[oa]\b/.test(f) ? "direito" : /\besquerd[oa]\b/.test(f) ? "esquerdo" : "";
+    const mm = extrairTamanhoMm(f);
+    const uhM = f.match(/(-?\d+(?:[.,]\d+)?)\s*uh\b/);
+    const uh = uhM ? num(uhM[1]) : null;
+
+    const nod = temNegacao(f, /\b(nodulo mural|componente solido|vegetacao|partes moles)\b/);
+    const realce = temNegacao(f, /\b(realce|realcando|captacao)\b/);
+    const espesso = /\b(espessad[oa]s?|espess[oa]s?|irregular(?:es)?|>=?\s*[34]\s*mm)\b/.test(f);
+    const septos = /\bseptos?\b/.test(f);
+    const muitos = /\b(multiplos|numerosos|inumeros|>=?\s*4\s*septos)\b/.test(f);
+    const calc = /\bcalcificac/.test(f);
+
+    let cat = "Bosniak I";
+    if (nod.sim && realce.sim) cat = "Bosniak IV";
+    else if ((espesso || nod.sim) && realce.sim) cat = "Bosniak III";
+    else if (muitos || (septos && realce.sim) || /\bminimamente espess/.test(f) || (uh !== null && uh > 20 && mm !== null && mm > 30)) cat = "Bosniak IIF";
+    else if (septos || calc || (uh !== null && uh > 20)) cat = "Bosniak II";
+
+    const ladoStr = lado ? ` no rim ${lado}` : " renal";
+    const tamStr = mm !== null ? `, medindo ${mm >= 10 ? br(mm / 10, 1) + " cm" : br(mm, 0) + " mm"}` : "";
+    const fraseAchado = `Formação cística${ladoStr}${tamStr}, classificada como ${cat}.`;
+    const fraseConclusao = `Cisto${lado ? " no rim " + lado : " renal"} ${cat} (classificação de Bosniak v2019).`;
+
+    const faltando = [];
+    const podeMudar = [];
+    const chips = [];
+    if (!lado) { faltando.push("Lateralidade (rim direito/esquerdo)."); chips.push({ label: "+ Rim direito", add: "rim direito" }); chips.push({ label: "+ Rim esquerdo", add: "rim esquerdo" }); }
+    if (mm === null) { faltando.push("Dimensão do cisto."); chips.push({ label: "+ Medida", add: "medindo 2,5 cm" }); }
+    if (!realce.sim && !realce.nao) {
+      faltando.push("Presença ou ausência de realce parietal/septal ou nodular.");
+      podeMudar.push("Realce de septos espessos ou nódulo mural muda para Bosniak III ou IV.");
+      chips.push({ label: "+ Sem realce", add: "sem realce pós-contraste" });
+      chips.push({ label: "+ Nódulo com realce", add: "com nódulo mural com realce" });
+    }
+    return { tipo: "bosniak", nome: NOMES.bosniak, categoria: cat, fraseAchado, fraseConclusao, detectados: [], faltando, podeMudar, chips };
+  }
+
+  function avaliarFleischner(texto) {
+    const f = fold(texto);
+    const mm = extrairTamanhoMm(f);
+    const tipo = /\b(semissolido|semi-solido|parte solida|misto)\b/.test(f) ? "ps"
+      : /\b(vidro fosco|nao solido|subsolido)\b/.test(f) ? "vf" : "solido";
+    const multi = /\b(multiplos|mais de um|varios)\b/.test(f);
+    const alto = /\b(alto risco|tabagis|enfisema|historia familiar)\b/.test(f);
+    const baixo = /\b(baixo risco|nao tabagista|sem risco)\b/.test(f);
+    const solM = f.match(/componente solido\s*(?:de\s*)?(\d+(?:[.,]\d+)?)\s*(mm|cm)/);
+    const solMm = solM ? ( /^c/.test(solM[2]) ? num(solM[1]) * 10 : num(solM[1]) ) : null;
+
+    let rec = "completar diâmetro do nódulo";
+    if (mm !== null) {
+      if (tipo === "solido") {
+        if (mm < 6) rec = alto ? "controle tomográfico opcional em 12 meses" : "não é necessário seguimento de rotina";
+        else if (mm <= 8) rec = multi ? "controle tomográfico em 3 a 6 meses e considerar novo controle em 18 a 24 meses"
+          : alto ? "controle tomográfico em 6 a 12 meses e novo controle em 18 a 24 meses" : "controle tomográfico em 6 a 12 meses e considerar novo controle em 18 a 24 meses";
+        else rec = multi ? "controle tomográfico em 3 a 6 meses e considerar novo controle em 18 a 24 meses" : "considerar controle tomográfico em 3 meses, PET-CT ou biópsia";
+      } else if (tipo === "vf") {
+        if (multi) rec = mm < 6 ? "controle em 3 a 6 meses e considerar controles em 2 e 4 anos" : "controle em 3 a 6 meses, guiado pelo nódulo mais suspeito";
+        else rec = mm < 6 ? "não é necessário seguimento de rotina" : "controle em 6 a 12 meses e, se persistente, a cada 2 anos até 5 anos";
+      } else {
+        if (multi) rec = mm < 6 ? "controle em 3 a 6 meses e considerar controles em 2 e 4 anos" : "controle em 3 a 6 meses, guiado pelo nódulo mais suspeito";
+        else if (mm < 6) rec = "não é necessário seguimento de rotina";
+        else if (solMm !== null && solMm >= 6) rec = "controle em 3 a 6 meses; se persistente com componente sólido ≥ 6 mm, altamente suspeito";
+        else rec = "controle em 3 a 6 meses e, se estável com componente sólido < 6 mm, controle anual por 5 anos";
+      }
+    }
+
+    const tipoLbl = tipo === "vf" ? "em vidro fosco" : tipo === "ps" ? "semissólido" : "sólido";
+    const tamStr = mm !== null ? ` de ${br(mm, 0)} mm` : "";
+    const fraseAchado = `Nódulo pulmonar ${tipoLbl}${multi ? " (múltiplos)" : ""}${tamStr}. Segundo Fleischner (2017), ${rec}.`;
+    const fraseConclusao = `Nódulo pulmonar ${tipoLbl}${tamStr} (Fleischner 2017: ${rec}).`;
+
+    const faltando = [], podeMudar = [], chips = [];
+    if (mm === null) { faltando.push("Diâmetro médio em mm."); chips.push({ label: "+ 5 mm", add: "5 mm" }); chips.push({ label: "+ 7 mm", add: "7 mm" }); }
+    if (tipo === "solido" && !alto && !baixo) {
+      faltando.push("Perfil de risco (baixo ou alto risco).");
+      podeMudar.push("Alto risco recomenda controle em 12 meses mesmo para nódulos < 6 mm.");
+      chips.push({ label: "+ Alto risco", add: "alto risco" });
+      chips.push({ label: "+ Baixo risco", add: "baixo risco" });
+    }
+    if (tipo === "ps" && solMm === null) {
+      faltando.push("Tamanho do componente sólido.");
+      chips.push({ label: "+ Componente sólido 4 mm", add: "componente sólido de 4 mm" });
+    }
+    return { tipo: "fleischner", nome: NOMES.fleischner, categoria: tipoLbl, fraseAchado, fraseConclusao, detectados: [], faltando, podeMudar, chips };
+  }
+
+  function avaliarTirads(texto) {
+    const f = fold(texto);
+    const mm = extrairTamanhoMm(f);
+    let pts = 0;
+    const comp = /\bsolido\b/.test(f) ? 2 : /\bmisto\b/.test(f) ? 1 : /\b(cistico|espongiforme)\b/.test(f) ? 0 : null;
+    const eco = /\bmuito hipoecoico\b/.test(f) ? 3 : /\bhipoecoico\b/.test(f) ? 2 : /\b(isoecoico|hiperecoico)\b/.test(f) ? 1 : /\banecoico\b/.test(f) ? 0 : null;
+    const forma = /\bmais alto que largo\b/.test(f) ? 3 : 0;
+    const marg = /\bextensao extratireoidiana\b/.test(f) ? 3 : /\b(lobulad|irregular)\b/.test(f) ? 2 : 0;
+    const focos = /\b(microcalcificac|focos pontuais)\b/.test(f) ? 3 : /\b(periferica|anel)\b/.test(f) ? 2 : /\bmacrocalcificac/.test(f) ? 1 : 0;
+
+    if (comp !== null) pts += comp;
+    if (eco !== null) pts += eco;
+    pts += forma + marg + focos;
+
+    const cat = pts >= 7 ? "TR5" : pts >= 4 ? "TR4" : pts === 3 ? "TR3" : pts === 2 ? "TR2" : "TR1";
+    let cond = "sem indicação de PAAF pelo escore atual";
+    if (mm !== null) {
+      if (cat === "TR5") cond = mm >= 10 ? "indicação de PAAF (≥ 1,0 cm)" : mm >= 5 ? "seguimento (≥ 0,5 cm)" : "sem indicação de PAAF";
+      else if (cat === "TR4") cond = mm >= 15 ? "indicação de PAAF (≥ 1,5 cm)" : mm >= 10 ? "seguimento (≥ 1,0 cm)" : "sem indicação de PAAF";
+      else if (cat === "TR3") cond = mm >= 25 ? "indicação de PAAF (≥ 2,5 cm)" : mm >= 15 ? "seguimento (≥ 1,5 cm)" : "sem indicação de PAAF";
+    }
+
+    const tamStr = mm !== null ? `, medindo ${br(mm / 10, 1)} cm` : "";
+    const fraseAchado = `Nódulo tireoidiano${tamStr}, ${cat} (${pts} pontos, ACR TI-RADS) — ${cond}.`;
+    const fraseConclusao = `Nódulo tireoidiano ${cat} (${pts} pontos, ACR TI-RADS); ${cond}.`;
+
+    const faltando = [], podeMudar = [], chips = [];
+    if (comp === null) { faltando.push("Composição (sólido, misto, cístico)."); chips.push({ label: "+ Sólido", add: "sólido" }); }
+    if (eco === null) { faltando.push("Ecogenicidade (hipoecoico, isoecoico)."); chips.push({ label: "+ Hipoecoico", add: "hipoecoico" }); }
+    if (mm === null) { faltando.push("Maior diâmetro para definir PAAF/seguimento."); chips.push({ label: "+ 1,5 cm", add: "1,5 cm" }); }
+    if (!focos) { podeMudar.push("Focos ecogênicos pontuais (+3 pts) podem mudar o escore."); chips.push({ label: "+ Focos pontuais", add: "focos pontuais" }); }
+    if (!forma) chips.push({ label: "+ Mais alto que largo", add: "mais alto que largo" });
+    return { tipo: "tirads", nome: NOMES.tirads, categoria: `${cat} (${pts} pts)`, fraseAchado, fraseConclusao, detectados: [], faltando, podeMudar, chips };
+  }
+
+  function avaliarWashout(texto) {
+    const f = fold(texto);
+    const lado = /\bdireit[oa]\b/.test(f) ? "direita" : /\besquerd[oa]\b/.test(f) ? "esquerda" : "";
+    const preM = f.match(/pre(?:-contraste)?\s*(?:de\s*)?(-?\d+(?:[.,]\d+)?)/);
+    const porM = f.match(/portal\s*(?:de\s*)?(-?\d+(?:[.,]\d+)?)/);
+    const tarM = f.match(/tardi[ao]\s*(?:de\s*)?(-?\d+(?:[.,]\d+)?)/);
+    const pre = preM ? num(preM[1]) : null, por = porM ? num(porM[1]) : null, tar = tarM ? num(tarM[1]) : null;
+    const mm = extrairTamanhoMm(f);
+    const tamStr = mm !== null ? `, medindo ${br(mm / 10, 1)} cm` : "";
+    const loc = lado ? `na glândula adrenal ${lado}` : "na glândula adrenal";
+
+    let cat = "Indeterminado", fraseAchado = "", fraseConclusao = "";
+    if (pre !== null && pre <= 10) {
+      cat = "Adenoma rico em lipídios";
+      fraseAchado = `Nódulo ${loc}${tamStr}, com atenuação de ${br(pre, 0)} UH sem contraste, compatível com adenoma rico em lipídios.`;
+      fraseConclusao = `Nódulo adrenal${lado ? " à " + lado : ""} compatível com adenoma rico em lipídios.`;
+    } else if (por !== null && tar !== null && por !== 0) {
+      const rel = ((por - tar) / por) * 100;
+      const abs = pre !== null && por - pre !== 0 ? ((por - tar) / (por - pre)) * 100 : null;
+      const aden = (abs !== null && abs >= 60) || rel >= 40;
+      cat = aden ? "Adenoma (washout)" : "Indeterminado";
+      const w = (abs !== null ? `washout absoluto de ${br(abs, 0)}% e ` : "") + `washout relativo de ${br(rel, 0)}%`;
+      fraseAchado = `Nódulo ${loc}${tamStr}, com ${w}, ${aden ? "compatível com adenoma" : "sem critérios de washout para adenoma"}.`;
+      fraseConclusao = `Nódulo adrenal${lado ? " à " + lado : ""} ${aden ? "compatível com adenoma" : "indeterminado ao estudo dinâmico"}.`;
+    } else {
+      fraseAchado = `Nódulo ${loc}${tamStr} (informar atenuação pré, portal e tardia para cálculo do washout).`;
+      fraseConclusao = `Nódulo adrenal${lado ? " à " + lado : ""} (aguarda valores para washout).`;
+    }
+    const faltando = [], chips = [];
+    if (pre === null) { faltando.push("Atenuação sem contraste (≤ 10 UH já define adenoma)."); chips.push({ label: "+ Pré 8 UH", add: "pré 8" }); }
+    if (por === null || tar === null) { faltando.push("Atenuação portal e tardia (15 min) para washout."); chips.push({ label: "+ Portal 80 tardia 30", add: "portal 80 tardia 30" }); }
+    return { tipo: "washout", nome: NOMES.washout, categoria: cat, fraseAchado, fraseConclusao, detectados: [], faltando, podeMudar: [], chips };
+  }
+
+  function avaliarAorta(texto) {
+    const f = fold(texto);
+    const mm = extrairTamanhoMm(f);
+    const dCm = mm !== null ? mm / 10 : null;
+    const fem = /\b(mulher|feminino)\b/.test(f);
+    let cat = "Calibre normal", rec = "";
+    if (dCm !== null && dCm >= 3) {
+      cat = `Aneurisma (${br(dCm, 1)} cm)`;
+      rec = (fem && dCm >= 5) || dCm >= 5.5 ? "avaliação da cirurgia vascular" : dCm >= 5 ? "controle em 6 meses" : dCm >= 4 ? "controle anual" : "controle em 3 anos";
+    }
+    const fraseAchado = dCm !== null
+      ? (dCm < 3 ? `Aorta abdominal com diâmetro máximo de ${br(dCm, 1)} cm, sem critérios para aneurisma.`
+        : `Dilatação aneurismática da aorta abdominal, com diâmetro máximo de ${br(dCm, 1)} cm (SVS: sugere-se ${rec}).`)
+      : "Aorta abdominal (informar diâmetro máximo em cm ou mm).";
+    const fraseConclusao = dCm !== null && dCm >= 3 ? `Aneurisma da aorta abdominal (${br(dCm, 1)} cm) — ${rec}.` : "Aorta abdominal de calibre preservado.";
+    const faltando = dCm === null ? ["Diâmetro máximo da aorta."] : [];
+    return { tipo: "aorta", nome: NOMES.aorta, categoria: cat, fraseAchado, fraseConclusao, detectados: [], faltando, podeMudar: [], chips: dCm === null ? [{ label: "+ 4,5 cm", add: "4,5 cm" }] : [] };
+  }
+
+  function avaliarAbc2(texto) {
+    const f = fold(texto);
+    const m = f.match(/(\d+(?:[.,]\d+)?)\s*(?:x|×|por)\s*(\d+(?:[.,]\d+)?)\s*(?:x|×|por)\s*(\d+(?:[.,]\d+)?)\s*(mm|cm)?/);
+    const a = m ? num(m[1]) : null, b = m ? num(m[2]) : null, c = m ? num(m[3]) : null;
+    const isMm = m && m[4] === "mm";
+    const vol = (a && b && c) ? (isMm ? (a * b * c) / 2000 : (a * b * c) / 2) : null;
+    const fraseAchado = vol !== null
+      ? `Hematoma intraparenquimatoso medindo ${br(a)} x ${br(b)} x ${br(c)} ${isMm ? "mm" : "cm"}, com volume estimado de ${br(vol, 1)} mL (ABC/2).`
+      : "Hematoma intraparenquimatoso (informar medidas A x B x C).";
+    const fraseConclusao = vol !== null ? `Hematoma intraparenquimatoso com volume estimado de ${br(vol, 1)} mL.` : "Hematoma intraparenquimatoso.";
+    return { tipo: "abc2", nome: NOMES.abc2, categoria: vol !== null ? `${br(vol, 1)} mL` : "Incompleto", fraseAchado, fraseConclusao, detectados: [], faltando: vol === null ? ["Três medidas ortogonais (A x B x C)."] : [], podeMudar: [], chips: [] };
+  }
+
+  function avaliarTep(texto) {
+    const f = fold(texto);
+    const vdM = f.match(/\bvd\s*(?:de\s*)?(\d+(?:[.,]\d+)?)/), veM = f.match(/\bve\s*(?:de\s*)?(\d+(?:[.,]\d+)?)/);
+    const vd = vdM ? num(vdM[1]) : null, ve = veM ? num(veM[1]) : null;
+    const r = vd && ve ? vd / ve : null;
+    const sob = r !== null && r >= 1;
+    const fraseAchado = r !== null
+      ? `Relação VD/VE de ${br(r, 2)} (VD ${br(vd, 0)} mm / VE ${br(ve, 0)} mm), ${sob ? "sugerindo sobrecarga das câmaras direitas" : "sem sinais de sobrecarga das câmaras direitas"}.`
+      : "Relação VD/VE (informar diâmetros de VD e VE).";
+    const fraseConclusao = r !== null ? (sob ? `Sinais de sobrecarga de câmaras cardíacas direitas (VD/VE ${br(r, 2)}).` : `Sem sinais de sobrecarga de câmaras direitas (VD/VE ${br(r, 2)}).`) : "";
+    return { tipo: "tep", nome: NOMES.tep, categoria: r !== null ? `VD/VE ${br(r, 2)}` : "Incompleto", fraseAchado, fraseConclusao, detectados: [], faltando: r === null ? ["Diâmetros do VD e VE."] : [], podeMudar: [], chips: [] };
+  }
+
+  function avaliar(tipo, texto) {
+    const g = detectarGatilho(texto);
+    const corpo = g ? g.resto : String(texto || "").trim();
+    switch (tipo) {
+      case "lirads": return avaliarLirads(corpo);
+      case "bosniak": return avaliarBosniak(corpo);
+      case "fleischner": return avaliarFleischner(corpo);
+      case "tirads": return avaliarTirads(corpo);
+      case "washout": return avaliarWashout(corpo);
+      case "aorta": return avaliarAorta(corpo);
+      case "abc2": return avaliarAbc2(corpo);
+      case "tep": return avaliarTep(corpo);
+      default: return null;
+    }
+  }
+
+  const API = { NOMES, detectarGatilho, avaliar };
+  root.TutuCalcInline = API;
+  if (typeof module === "object" && module.exports) module.exports = API;
+
+  if (typeof document === "undefined" || typeof $("laudo") === "undefined") return;
+
+  // ==================== Integração com a folha (#laudo) ====================
+  const ui = root.tutuV2 || {};
+  const sheetEl = $("laudo");
+  let card = null, activeBlock = null, calcSeq = 0;
+
+  function blocoDoCursor() {
+    const sel = getSelection();
+    const r = sel.rangeCount && sheetEl.contains(sel.anchorNode) ? sel.getRangeAt(0) : (typeof sheetRange !== "undefined" ? sheetRange : null);
+    if (!r || !sheetEl.contains(r.startContainer)) return null;
+    let b = r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentElement;
+    while (b && b.parentElement !== sheetEl) b = b.parentElement;
+    return b && b.parentElement === sheetEl ? b : null;
+  }
+
+  function fecharCard() {
+    if (card) { card.remove(); card = null; }
+  }
+
+  function posicionarCard(bloco) {
+    if (!card || !bloco) return;
+    const r = bloco.getBoundingClientRect();
+    card.style.left = Math.max(12, Math.min(innerWidth - 350, r.left)) + "px";
+    card.style.top = Math.min(innerHeight - 210, r.bottom + 6) + "px";
+  }
+
+  function atualizarConclusao(calcId, frase) {
+    if (!frase) return;
+    const ps = [...sheetEl.children];
+    const hi = ps.findIndex(p => typeof norm === "function" && norm(p.textContent) === "conclusão");
+    if (hi < 0) return;
+
+    const existente = sheetEl.querySelector(`[data-calc-conc-id="${calcId}"]`);
+    if (existente) {
+      existente.innerHTML = `<span class="chg">${esc(frase)}</span>`;
+      return;
+    }
+
+    let end = hi + 1;
+    while (end < ps.length && !(typeof isHeading === "function" && isHeading(ps[end].textContent.trim()))) end++;
+    while (end > hi + 1 && !ps[end - 1].textContent.trim()) end--;
+
+    // Se a Conclusão só tinha a frase normal padrão, substitui
+    const atuais = ps.slice(hi + 1, end);
+    if (atuais.length === 1 && typeof normSent === "function" && normSent(atuais[0].textContent) === normSent(NORMAL_CONCLUSION)) {
+      atuais[0].remove();
+      end = hi + 1;
+    }
+
+    const alvo = ps[end - 1] || ps[hi];
+    alvo.insertAdjacentHTML("afterend", `<p data-calc-conc-id="${calcId}" style="${PSTYLE}"><span class="chg">${esc(frase)}</span></p>`);
+  }
+
+  function mostrarCard(bloco, res, tipo, rawTexto) {
+    fecharCard();
+    card = document.createElement("aside");
+    card.className = "v2-calc-card";
+    card.setAttribute("role", "status");
+
+    const head = document.createElement("div");
+    head.className = "v2-calc-head";
+    head.innerHTML = `<strong>${esc(res.nome)} · ${esc(res.categoria)}</strong>`;
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button"; closeBtn.textContent = "×"; closeBtn.title = "Fechar (Esc)";
+    closeBtn.onclick = fecharCard;
+    head.append(closeBtn);
+    card.append(head);
+
+    if (res.faltando.length || res.podeMudar.length) {
+      const ul = document.createElement("ul");
+      ul.className = "v2-calc-tips";
+      for (const m of res.faltando) { const li = document.createElement("li"); li.textContent = "Falta: " + m; ul.append(li); }
+      for (const m of res.podeMudar) { const li = document.createElement("li"); li.textContent = "Atenção: " + m; ul.append(li); }
+      card.append(ul);
+    }
+
+    if (res.chips.length) {
+      const row = document.createElement("div");
+      row.className = "v2-calc-chips";
+      for (const ch of res.chips) {
+        const b = document.createElement("button");
+        b.type = "button"; b.textContent = ch.label;
+        b.onclick = () => {
+          const novoRaw = (rawTexto + " " + ch.add).replace(/\s+/g, " ").trim();
+          executarAvaliacao(bloco, tipo, novoRaw, false);
+        };
+        row.append(b);
+      }
+      card.append(row);
+    }
+
+    document.body.append(card);
+    posicionarCard(bloco);
+  }
+
+  function executarAvaliacao(bloco, tipo, rawTexto, criarProximaLinha = true) {
+    const res = avaliar(tipo, rawTexto);
+    if (!res) return;
+    if (typeof pushVersion === "function") pushVersion("Calculadora " + res.nome);
+    const calcId = bloco.dataset.calcId || ("c" + (++calcSeq));
+    bloco.dataset.calcId = calcId;
+    bloco.dataset.calcRaw = rawTexto;
+    bloco.dataset.calcTipo = tipo;
+    bloco.removeAttribute("data-calc-inline");
+    bloco.classList.remove("calc-inline-active");
+    bloco.innerHTML = esc(res.fraseAchado);
+
+    atualizarConclusao(calcId, res.fraseConclusao);
+    normalizeSheet();
+    updateCount();
+    scheduleCaseSave();
+    setStatus(`${res.nome}: ${res.categoria} aplicado nos Achados e Conclusão.`, "ok");
+    mostrarCard(bloco, res, tipo, rawTexto);
+
+    if (criarProximaLinha) {
+      const nova = document.createElement("p");
+      nova.setAttribute("style", PSTYLE);
+      nova.innerHTML = "<br>";
+      bloco.after(nova);
+      const r = document.createRange();
+      r.setStart(nova, 0); r.collapse(true);
+      const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+      sheetRange = r.cloneRange();
+    }
+  }
+
+  function ativarBloco(bloco, tipo) {
+    if (!bloco || !NOMES[tipo]) return;
+    bloco.dataset.calcInline = tipo;
+    bloco.dataset.calcLabel = NOMES[tipo] + " · Enter avalia";
+    bloco.classList.add("calc-inline-active");
+    activeBlock = bloco;
+  }
+
+  sheetEl.addEventListener("input", () => {
+    const b = blocoDoCursor();
+    if (!b) return;
+    const g = detectarGatilho(b.textContent);
+    if (g) {
+      ativarBloco(b, g.tipo);
+    } else if (b.dataset.calcInline && !b.textContent.trim()) {
+      delete b.dataset.calcInline;
+      b.classList.remove("calc-inline-active");
+    }
+  });
+
+  sheetEl.addEventListener("keydown", e => {
+    if (e.key === "Escape" && card) { fecharCard(); return; }
+    if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.altKey) {
+      const b = blocoDoCursor();
+      const tipo = b?.dataset?.calcInline;
+      if (b && tipo) {
+        e.preventDefault();
+        e.stopPropagation();
+        executarAvaliacao(b, tipo, b.textContent.trim(), true);
+      }
+    }
+  }, true);
+
+  // Atalho Ctrl+Shift+C para ativar calculadora na linha atual
+  window.addEventListener("keydown", e => {
+    if (!(e.ctrlKey && e.shiftKey && (e.code === "KeyC" || (e.key || "").toLowerCase() === "c"))) return;
+    e.preventDefault();
+    const b = blocoDoCursor();
+    if (!b) { setStatus("Coloque o cursor em uma linha dos Achados primeiro."); return; }
+    const atual = b.dataset.calcInline;
+    if (atual) {
+      delete b.dataset.calcInline;
+      b.classList.remove("calc-inline-active");
+      setStatus("Modo calculadora desativado nesta linha.");
+      return;
+    }
+    ativarBloco(b, "lirads");
+    setStatus("Modo LI-RADS ativado na linha (digite ou dite e aperte Enter).", "ok");
+  }, true);
+
+  ui.calcInline = API;
+})(typeof window !== "undefined" ? window : globalThis);
