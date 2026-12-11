@@ -1,4 +1,4 @@
-window.__SITE_VERSION__ = "25edd42 · 11/12 17:42";
+window.__SITE_VERSION__ = "9578b26 · 11/12 17:58";
 /* ============ FORMATAÇÃO ============ */
 const FORMAT = {
   font: "Arial", size: "11pt",
@@ -13924,7 +13924,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
         option.selected = input.multiple ? data[f.id].includes(o.valor) : data[f.id] === o.valor;
         input.append(option);
       }
-      const useChips = opcoes.length > 0 && opcoes.length <= 8;
+      const useChips = opcoes.length > 0 && opcoes.length <= 12;
       w.append(label, input);
       if (useChips) {
         input.classList.add("leorad-sr-select");
@@ -14284,13 +14284,17 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     }
     refresh();
     // Mantém o cursor na linha em que o médico já estava digitando/falando
-    if (anchorBlock && sheet.contains(anchorBlock)) {
-      const r = document.createRange();
-      r.setStart(anchorBlock, anchorBlock.childNodes.length); r.collapse(true);
-      const s = getSelection(); s.removeAllRanges(); s.addRange(r);
-      sheetRange = r.cloneRange();
-      sheet.focus({ preventScroll: true });
-    }
+    const focarLinha = () => {
+      if (anchorBlock && sheet.contains(anchorBlock)) {
+        const r = document.createRange();
+        r.setStart(anchorBlock, anchorBlock.childNodes.length); r.collapse(true);
+        const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+        sheetRange = r.cloneRange();
+        sheet.focus({ preventScroll: true });
+      }
+    };
+    focarLinha();
+    requestAnimationFrame(focarLinha);
     return true;
   };
   api.open = async () => {
@@ -19939,11 +19943,10 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     ] }
   ],
   frases: [
-    { modelo: "Lesão cística {{lado}}, no terço {{terco}}, medindo {{tam}} cm, {{comp}}." },
-    { modelo: "Apresenta-se {{cont}}." }
+    { modelo: "Cisto cortical {{lado}}, no terço {{terco}}, medindo {{tam}} cm, {{comp}}, {{cont}}." }
   ],
   conclusao: [
-    { modelo: "Lesão cística {{lado}} (Bosniak {{classe}})." },
+    { modelo: "Cisto renal {{lado}} (Bosniak {{classe}})." },
     { modelo: "Recomendação (Bosniak 2019): {{rec}}.", quando: { campo: "conduta", igual: true } }
   ],
   resumo: [
@@ -19972,7 +19975,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     { entrada: { comp: "com quatro ou mais septos finos, com realce" }, espera: { classe: "IIF" } },
     { entrada: { comp: "com um a três septos finos" }, espera: { classe: "II" } },
     { entrada: { comp: "de paredes finas e lisas, sem septos", cont: "com conteúdo líquido simples", lado: "no rim direito", terco: "superior", tam: 2.3, conduta: true },
-      espera: { classe: "I" }, contem: "Lesão cística no rim direito (Bosniak I)." },
+      espera: { classe: "I" }, contem: "Cisto renal no rim direito (Bosniak I)." },
     { entrada: { comp: "de paredes finas e lisas, sem septos", cont: "com conteúdo homogêneo de 21 a 69 UH sem contraste", conduta: true }, espera: { classe: "" }, contem: "indeterminada" }
   ]
 });
@@ -20545,8 +20548,8 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     ] }
   ],
   frases: [
-    { modelo: "Nódulo {{tipo}} {{local}}, medindo {{cm}} cm (média dos eixos)." },
-    { modelo: "Componente sólido de {{solido}} mm." }
+    { modelo: "Nódulo pulmonar {{tipo}} {{local}}, medindo {{cm}} cm (média dos eixos), com componente sólido de {{solido}} mm.", quando: { campo: "solido", preenchido: true } },
+    { modelo: "Nódulo pulmonar {{tipo}} {{local}}, medindo {{cm}} cm (média dos eixos).", quando: { nao: { campo: "solido", preenchido: true } } }
   ],
   conclusao: [
     { modelo: "Nódulo pulmonar {{tipo}} {{local}}." },
@@ -21694,8 +21697,8 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
       { id: "cresc", rotulo: "Crescimento limiar (≥ 50% em ≤ 6 meses)", tipo: "check", mostrarSe: { nao: { campo: "cat", preenchido: true } } },
       { id: "ajuste", rotulo: "Características auxiliares", tipo: "select", mostrarSe: { nao: { campo: "cat", preenchido: true } }, opcoes: [
         { valor: "", rotulo: "Sem ajuste" },
-        { valor: "favorecendo malignidade", rotulo: "Favorecem malignidade (sobe 1, no máximo LR-4)" },
-        { valor: "favorecendo benignidade", rotulo: "Favorecem benignidade (desce 1)" }] },
+        { valor: "favorecendo malignidade (hipersinal leve/moderado em T2, restrição à difusão, hipossinal na fase hepatobiliar ou gordura/sangue intralesional)", rotulo: "Favorecem malignidade (+1, máx. LR-4: T2 leve-mod, restrição DWI, hipossinal hepatobiliar, gordura/sangue)" },
+        { valor: "favorecendo benignidade (estabilidade ≥ 2 anos, redução espontânea, hipersinal acentuado em T2 ou vasos sem distorção)", rotulo: "Favorecem benignidade (−1: estabilidade ≥ 2 anos, redução, T2 muito alto, vasos sem distorção)" }] },
       { id: "lrm", rotulo: "Achados de LR-M", tipo: "multi", mostrarSe: { campo: "cat", igual: "LR-M" }, opcoes: [
         { valor: "hiper-realce arterial periférico em anel", rotulo: "APHE em anel" },
         { valor: "washout periférico", rotulo: "Washout periférico" },
@@ -21722,12 +21725,12 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
       { quando: { todos: [{ campo: "aphe", preenchido: true }, { campo: "tam", preenchido: true }] }, resultado: "LR-3" }
     ] },
     { id: "lirads", tipo: "regras", regras: [
-      { quando: { todos: [{ campo: "base", igual: "LR-5" }, { campo: "ajuste", igual: "favorecendo benignidade" }] }, resultado: "LR-4" },
+      { quando: { todos: [{ campo: "base", igual: "LR-5" }, { campo: "ajuste", igual: "favorecendo benignidade (estabilidade ≥ 2 anos, redução espontânea, hipersinal acentuado em T2 ou vasos sem distorção)" }] }, resultado: "LR-4" },
       { quando: { campo: "base", igual: "LR-5" }, resultado: "LR-5" },
-      { quando: { todos: [{ campo: "base", igual: "LR-4" }, { campo: "ajuste", igual: "favorecendo benignidade" }] }, resultado: "LR-3" },
+      { quando: { todos: [{ campo: "base", igual: "LR-4" }, { campo: "ajuste", igual: "favorecendo benignidade (estabilidade ≥ 2 anos, redução espontânea, hipersinal acentuado em T2 ou vasos sem distorção)" }] }, resultado: "LR-3" },
       { quando: { campo: "base", igual: "LR-4" }, resultado: "LR-4" },
-      { quando: { todos: [{ campo: "base", igual: "LR-3" }, { campo: "ajuste", igual: "favorecendo malignidade" }] }, resultado: "LR-4" },
-      { quando: { todos: [{ campo: "base", igual: "LR-3" }, { campo: "ajuste", igual: "favorecendo benignidade" }] }, resultado: "LR-2" },
+      { quando: { todos: [{ campo: "base", igual: "LR-3" }, { campo: "ajuste", igual: "favorecendo malignidade (hipersinal leve/moderado em T2, restrição à difusão, hipossinal na fase hepatobiliar ou gordura/sangue intralesional)" }] }, resultado: "LR-4" },
+      { quando: { todos: [{ campo: "base", igual: "LR-3" }, { campo: "ajuste", igual: "favorecendo benignidade (estabilidade ≥ 2 anos, redução espontânea, hipersinal acentuado em T2 ou vasos sem distorção)" }] }, resultado: "LR-2" },
       { quando: { campo: "base", igual: "LR-3" }, resultado: "LR-3" }
     ] },
     { id: "cls", rotulo: "LI-RADS", tipo: "regras", regras: [
@@ -21759,17 +21762,16 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     ] }
   ],
   frases: [
-    { modelo: "Observação hepática {{seg}}, medindo {{cm}} cm." },
-    { modelo: "Na fase arterial, apresenta {{aphe}}." },
-    { modelo: "Apresenta washout não periférico na fase portal ou de transição.", quando: { campo: "washout", igual: true } },
+    { modelo: "Nódulo hepático {{seg}}, medindo {{cm}} cm, apresentando {{aphe}}." },
+    { modelo: "Apresenta washout nas fases portal/tardia.", quando: { campo: "washout", igual: true } },
     { modelo: "Apresenta cápsula realçante.", quando: { campo: "capsula", igual: true } },
-    { modelo: "Houve crescimento limiar em relação ao exame anterior (aumento de 50% ou mais em até 6 meses).", quando: { campo: "cresc", igual: true } },
-    { modelo: "Há características auxiliares {{ajuste}}." },
+    { modelo: "Nota-se crescimento limiar em relação ao exame anterior (≥ 50% em até 6 meses).", quando: { campo: "cresc", igual: true } },
+    { modelo: "Apresenta características auxiliares {{ajuste}}." },
     { modelo: "Apresenta características que sugerem malignidade não específica para carcinoma hepatocelular: {{lrm}}." },
     { modelo: "Há tecido com realce {{veia}}, compatível com tumor em veia." }
   ],
   conclusao: [
-    { modelo: "Observação hepática {{seg}}, {{sig}} (LI-RADS {{cls}})." },
+    { modelo: "Nódulo hepático {{seg}}, {{sig}} (LI-RADS {{cls}})." },
     { modelo: "Recomendação (LI-RADS v2018): {{rec}}.", quando: { campo: "conduta", igual: true } }
   ],
   resumo: [
@@ -21819,13 +21821,13 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     { entrada: { aphe: "ausência de hiper-realce arterial não periférico", tam: 15, washout: true }, espera: { cls: "LR-3" } },
     { entrada: { aphe: "ausência de hiper-realce arterial não periférico", tam: 15, washout: true, capsula: true }, espera: { cls: "LR-4" } },
     { entrada: { aphe: "ausência de hiper-realce arterial não periférico", tam: 20, capsula: true }, espera: { cls: "LR-4" } },
-    { entrada: { aphe: "hiper-realce arterial não periférico (APHE)", tam: 30, washout: true, ajuste: "favorecendo benignidade" }, espera: { cls: "LR-4" } },
-    { entrada: { aphe: "hiper-realce arterial não periférico (APHE)", tam: 30, ajuste: "favorecendo malignidade" }, espera: { cls: "LR-4" } },
-    { entrada: { aphe: "ausência de hiper-realce arterial não periférico", tam: 12, ajuste: "favorecendo benignidade" }, espera: { cls: "LR-2" } },
+    { entrada: { aphe: "hiper-realce arterial não periférico (APHE)", tam: 30, washout: true, ajuste: "favorecendo benignidade (estabilidade ≥ 2 anos, redução espontânea, hipersinal acentuado em T2 ou vasos sem distorção)" }, espera: { cls: "LR-4" } },
+    { entrada: { aphe: "hiper-realce arterial não periférico (APHE)", tam: 30, ajuste: "favorecendo malignidade (hipersinal leve/moderado em T2, restrição à difusão, hipossinal na fase hepatobiliar ou gordura/sangue intralesional)" }, espera: { cls: "LR-4" } },
+    { entrada: { aphe: "ausência de hiper-realce arterial não periférico", tam: 12, ajuste: "favorecendo benignidade (estabilidade ≥ 2 anos, redução espontânea, hipersinal acentuado em T2 ou vasos sem distorção)" }, espera: { cls: "LR-2" } },
     { entrada: { seg: "no segmento VII", aphe: "hiper-realce arterial não periférico (APHE)", tam: 32, washout: true, capsula: true, conduta: true }, espera: { cls: "LR-5" },
-      contem: "Observação hepática no segmento VII, definitivamente carcinoma hepatocelular (LI-RADS LR-5)." },
+      contem: "Nódulo hepático no segmento VII, definitivamente carcinoma hepatocelular (LI-RADS LR-5)." },
     { entrada: { cat: "LR-M", tam: 40, lrm: ["hiper-realce arterial periférico em anel", "realce central tardio"], aphe: "hiper-realce arterial não periférico (APHE)", washout: true }, espera: { cls: "LR-M", lirads: "" },
-      contem: "hiper-realce arterial periférico em anel, realce central tardio", naoContem: "washout não periférico" },
+      contem: "hiper-realce arterial periférico em anel, realce central tardio", naoContem: "washout nas fases portal/tardia" },
     { entrada: { cat: "LR-TIV", veia: "no ramo direito da veia porta", conduta: true }, espera: { cls: "LR-TIV" }, contem: "compatível com tumor em veia" }
   ]
 });
@@ -22992,9 +22994,9 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     { modelo: "Nódulo {{comp}} {{local}}, medindo {{d1}} x {{d2}} x {{d3}} cm.", quando: { todos: [{ campo: "d2", preenchido: true }, { campo: "d3", preenchido: true }] } },
     { modelo: "Nódulo {{comp}} {{local}}, medindo {{d1}} cm no maior eixo.", quando: { nao: { todos: [{ campo: "d2", preenchido: true }, { campo: "d3", preenchido: true }] } } },
     { modelo: "Nódulo tireoidiano {{comp}}, medindo {{d1}} cm no maior eixo.", quando: { nao: { campo: "local", preenchido: true } } },
-    { modelo: "Apresenta-se {{eco}}, {{forma}}, com margens {{margem}}." },
+    { modelo: "Apresenta-se {{eco}}, {{forma}}, de margens {{margem}}." },
     { modelo: "Focos ecogênicos: {{focos}}." },
-    { modelo: "Sem focos ecogênicos.", quando: { todos: [{ campo: "focos", preenchido: false }, { campo: "comp", diferente: "espongiforme" }] } }
+    { modelo: "Sem focos ecogênicos.", quando: { todos: [{ campo: "comp", preenchido: true }, { campo: "focos", preenchido: false }, { campo: "comp", diferente: "espongiforme" }] } }
   ],
   conclusao: [
     { modelo: "Nódulo tireoidiano {{nivel}} {{local}} (ACR TI-RADS {{tr}}, {{pts}} pontos)." },

@@ -1581,8 +1581,9 @@ body.tutu-v2.sepia-night #laudo .v2-duvida.v2-duvida-obrig.ativa {
 #tutuApp.pacs-panel.left-mini.right-mini { grid-template-columns:48px minmax(0,1fr) 52px; }
 #tutuApp.pacs-panel #v2Top { flex-wrap:nowrap; align-items:center; gap:8px; padding:0 12px; }
 #tutuApp.pacs-panel .v2-brand { display:none; }
-#tutuApp.pacs-panel #caseTabs { order:1; height:36px; align-self:center; align-items:center; overflow:hidden; flex:0 1 auto; min-width:0; }
+#tutuApp.pacs-panel #caseTabs { order:1; height:36px; align-self:center; align-items:center; overflow:visible; flex:0 0 auto; min-width:fit-content; max-width:280px; }
 #tutuApp.pacs-panel #caseTabs button { height:32px; border-radius:8px; }
+#tutuApp.pacs-panel #caseTabs button[aria-selected="true"] { max-width:280px; width:auto; overflow:hidden; text-overflow:ellipsis; }
 #tutuApp.pacs-panel #caseTabs button:not([aria-selected="true"]) { display:none !important; }
 #tutuApp.pacs-panel #newCaseTab { order:2; align-self:center; }
 #tutuApp.pacs-panel #histTopBtn { order:3; align-self:center; }
