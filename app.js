@@ -1,4 +1,4 @@
-window.__SITE_VERSION__ = "e2764a7 · 11/12 17:27";
+window.__SITE_VERSION__ = "25edd42 · 11/12 17:42";
 /* ============ FORMATAÇÃO ============ */
 const FORMAT = {
   font: "Arial", size: "11pt",
@@ -4734,7 +4734,10 @@ window.tutuSite.appReady = true;
     el("span", { class: "v2-version", title: "Versão do site: commit curto e horário da compilação" },
       `v ${window.__SITE_VERSION__ || "dev"}`),
     updateBtn);
+  const ehPacs = new URLSearchParams(location.search).get("pacs") === "1";
   let checkingVersion = false;
+  let reloadPendente = false;
+  const podeRecarregarLimpo = () => typeof sheetHasContent !== "function" || !sheetHasContent() || (typeof modelIntact === "function" && modelIntact());
   const checkVersion = async () => {
     const loaded = String(window.__SITE_VERSION__ || "").trim();
     if (checkingVersion || !loaded) return;
@@ -4746,7 +4749,15 @@ window.tutuSite.appReady = true;
       if (!data || !data.v) return;
       const remote = data.t ? `${data.v} · ${data.t}` : String(data.v);
       const cur = data.t ? loaded : loaded.split(" · ")[0].trim();
-      if (remote !== cur) updateBtn.hidden = false;
+      if (remote !== cur) {
+        if (ehPacs) {
+          if (podeRecarregarLimpo()) { location.reload(); return; }
+          reloadPendente = true;
+        }
+        updateBtn.hidden = false;
+      } else if (reloadPendente && ehPacs && podeRecarregarLimpo()) {
+        location.reload();
+      }
     } catch (_) {
       // Falha de rede: silêncio.
     } finally {
@@ -4756,7 +4767,7 @@ window.tutuSite.appReady = true;
   checkVersion();
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") checkVersion(); });
   window.addEventListener("focus", checkVersion);
-  setInterval(checkVersion, 5 * 60 * 1000);
+  setInterval(checkVersion, ehPacs ? 30 * 1000 : 5 * 60 * 1000);
   top.append(brand, el("span", { class: "v2-top-break", "aria-hidden": "true" }));
   const tabs = el("nav", { id: "caseTabs", role: "tablist", "aria-label": "Casos abertos" });
   const quickMenu = el("div", { id: "newCaseQuickMenu", class: "v2-new-quick", role: "menu", "aria-label": "Exames mais frequentes", hidden: "" });
@@ -5251,11 +5262,10 @@ window.tutuSite.appReady = true;
   };
   ui.toggleLeft = () => setLeftPinned(!leftPinned);
   leftToggle.addEventListener("mouseenter", () => { if (!mobile.matches) { clearTimeout(leftPeekTimer); showLeft(true); } });
-  // Abre só ao passar perto do ≡ (pedido do Artur, 12/11/2026); a lateral aberta segura aberta enquanto o mouse estiver nela.
-  left.addEventListener("mouseenter", () => { if (!mobile.matches && !app.classList.contains("left-mini")) clearTimeout(leftPeekTimer); });
+  left.addEventListener("mouseenter", () => { if (!mobile.matches) { clearTimeout(leftPeekTimer); showLeft(true); } });
   left.addEventListener("mouseleave", () => {
     clearTimeout(leftPeekTimer);
-    if (!leftPinned) leftPeekTimer = setTimeout(() => showLeft(false), 250);
+    if (!leftPinned) showLeft(false);
   });
   let rightPinned = store.get("v2RightMini") !== "1" && !mobile.matches;
   let rightPeekTimer = null;
@@ -5272,10 +5282,10 @@ window.tutuSite.appReady = true;
   };
   ui.toggleRight = () => setRightPinned(!rightPinned);
   rightToggle.addEventListener("mouseenter", () => { if (!mobile.matches) { clearTimeout(rightPeekTimer); showRight(true); } });
-  right.addEventListener("mouseenter", () => { if (!mobile.matches && !app.classList.contains("right-mini")) clearTimeout(rightPeekTimer); });
+  right.addEventListener("mouseenter", () => { if (!mobile.matches) { clearTimeout(rightPeekTimer); showRight(true); } });
   right.addEventListener("mouseleave", () => {
     clearTimeout(rightPeekTimer);
-    if (!rightPinned) rightPeekTimer = setTimeout(() => showRight(false), 250);
+    if (!rightPinned) showRight(false);
   });
   ui.compact = () => { app.classList.toggle("compact"); ui.settings(false); ui.positionPalette?.(); };
   ui.night = () => { const night = document.body.classList.toggle("sepia-night"); store.set("v2Night", night ? "1" : "0"); $("nightToggle").textContent = night ? "Sépia dia" : "Sépia noite"; $("nightToggle").setAttribute("aria-pressed", String(night)); $("themeButton").textContent = night ? "☀" : "☾"; };
@@ -14215,11 +14225,19 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
       if (e.key !== "Escape" || !dialog.open) return;
       e.preventDefault(); e.stopPropagation(); closeDialog();
     }, true);
-    (window.tutuV2?.bindBackdropClose || window.bindBackdropClose)?.(dialog, closeDialog);
+    (window.tutuV2?.bindBackdropClose || window.bindBackdropClose)?.(dialog, () => {
+      if (!dialog.classList.contains("leorad-inline-dock")) closeDialog();
+    });
     document.body.append(dialog);
     setView("lista");
   }
   api.isInlineOpen = () => !!(dialog && dialog.open && closeOnInsert);
+  api.focusInline = () => {
+    if (!dialog || !dialog.open) return false;
+    const t = getFormFocusTargets()[0];
+    if (t) { t.focus(); return true; }
+    return false;
+  };
   api.submitInline = () => {
     if (insert && !insert.disabled) {
       insert.click();
@@ -14244,7 +14262,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     setView("ficha");
     if (anchorBlock) {
       const br = anchorBlock.getBoundingClientRect();
-      const top = Math.min(innerHeight - 280, Math.max(96, br.bottom + 18));
+      const top = Math.min(innerHeight - 280, Math.max(96, br.bottom + 32));
       dialog.style.top = top + "px";
       dialog.style.maxHeight = Math.max(240, innerHeight - top - 16) + "px";
     }
@@ -23740,7 +23758,7 @@ Responda APENAS com um JSON válido (sem markdown):
     }
     const statusLine = document.createElement("div");
     statusLine.className = "v2-calc-guide-status";
-    statusLine.textContent = "Setas ←/→ escolhem · ↑/↓ e Enter avançam · Ctrl+Enter ou Enter no fim avalia · Esc fecha.";
+    statusLine.textContent = "Tab vai ao painel · Setas ←/→ escolhem · ↑/↓ e Enter avançam · Ctrl+Enter insere no laudo · Esc fecha.";
     guideEl.append(body, statusLine);
     guideEl.addEventListener("keydown", handleGuideKeydown);
     document.body.append(guideEl);
@@ -23988,8 +24006,24 @@ Responda APENAS com um JSON válido (sem markdown):
       limparBlocoAtivo();
       return;
     }
-    if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.altKey) {
-      if (root.leoradEstruturados?.isInlineOpen?.() && sheetEl.contains(document.activeElement)) {
+    if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.altKey && sheetEl.contains(document.activeElement)) {
+      if (root.leoradEstruturados?.isInlineOpen?.() && root.leoradEstruturados.focusInline?.()) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
+      if (guideEl) {
+        const alvo = guideEl.querySelector(".v2-calc-pill, input, select");
+        if (alvo) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          alvo.focus();
+          return;
+        }
+      }
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && !e.shiftKey && !e.altKey) {
+      if (root.leoradEstruturados?.isInlineOpen?.()) {
         if (root.leoradEstruturados.submitInline()) {
           e.preventDefault();
           e.stopImmediatePropagation();
@@ -23997,13 +24031,10 @@ Responda APENAS com um JSON válido (sem markdown):
         }
       }
       if (estadoAtivo) {
-        const b = blocoDoCursor();
-        if (b && b === estadoAtivo.bloco) {
-          e.preventDefault();
-          e.stopImmediatePropagation();
-          executarAvaliacaoAtiva(true);
-          return;
-        }
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        executarAvaliacaoAtiva(true);
+        return;
       }
     }
     if (e.ctrlKey && e.shiftKey && (e.code === "KeyC" || (e.key || "").toLowerCase() === "c")) {
