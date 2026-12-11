@@ -1,4 +1,4 @@
-window.__SITE_VERSION__ = "3be411e · 11/12 15:26";
+window.__SITE_VERSION__ = "45162e4 · 11/12 15:30";
 /* ============ FORMATAÇÃO ============ */
 const FORMAT = {
   font: "Arial", size: "11pt",
@@ -19182,8 +19182,10 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     } catch (_) {}
   }
   ui.ready.then(() => {
-    conectarSSE();
-    window.addEventListener("focus", checarPendente);
+    if (ehPacs) {
+      conectarSSE();
+      window.addEventListener("focus", checarPendente);
+    }
   });
 })();
 
@@ -22873,6 +22875,14 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
   }
 
   function extrairTamanhoMm(f) {
+    const mult = f.match(/(\d+(?:[.,]\d+)?)\s*(?:x|×|por)\s*(\d+(?:[.,]\d+)?)(?:\s*(?:x|×|por)\s*(\d+(?:[.,]\d+)?))?\s*(mm|milimetros?|cm|centimetros?)\b/);
+    if (mult) {
+      const vals = [num(mult[1]), num(mult[2]), num(mult[3])].filter(v => v !== null);
+      if (vals.length) {
+        const mx = Math.max(...vals);
+        return /^c/.test(mult[4]) ? Math.round(mx * 10 * 10) / 10 : mx;
+      }
+    }
     const m = f.match(/(\d+(?:[.,]\d+)?)\s*(mm|milimetros?|cm|centimetros?)\b/);
     if (!m) return null;
     const v = num(m[1]);
@@ -22920,7 +22930,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     } else if (!aphe.sim) {
       if (mm !== null && mm < 20) cat = maiores >= 2 ? "LR-4" : "LR-3";
       else if (mm !== null && mm >= 20) cat = maiores >= 1 ? "LR-4" : "LR-3";
-      else { cat = maiores >= 2 ? "LR-4" : "LR-3"; incertoTamanho = true; }
+      else { cat = maiores >= 2 ? "LR-4" : maiores === 1 ? "LR-3/LR-4" : "LR-3"; incertoTamanho = true; }
     } else {
       if (mm !== null && mm < 10) cat = maiores >= 1 ? "LR-4" : "LR-3";
       else if (mm !== null && mm < 20) {
@@ -22930,7 +22940,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
       } else if (mm !== null && mm >= 20) {
         cat = maiores >= 1 ? "LR-5" : "LR-4";
       } else {
-        cat = (wash.sim || cresc.sim || maiores >= 2) ? "LR-4/LR-5" : "LR-3/LR-4";
+        cat = (wash.sim || cresc.sim || maiores >= 2) ? "LR-4/LR-5" : (maiores === 1 ? "LR-4" : "LR-3/LR-4");
         incertoTamanho = true;
       }
     }
@@ -23016,15 +23026,16 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
 
     const nod = temNegacao(f, /\b(nodulo mural|componente solido|vegetacao|partes moles)\b/);
     const realce = temNegacao(f, /\b(realce|realcando|captacao)\b/);
-    const espesso = /\b(espessad[oa]s?|espess[oa]s?|irregular(?:es)?|>=?\s*[34]\s*mm)\b/.test(f);
-    const septos = /\bseptos?\b/.test(f);
-    const muitos = /\b(multiplos|numerosos|inumeros|>=?\s*4\s*septos)\b/.test(f);
-    const calc = /\bcalcificac/.test(f);
+    const minEsp = temNegacao(f, /\b(minimamente espess\w*|3\s*mm)\b/).sim;
+    const espesso = !minEsp && temNegacao(f, /\b(espessad[oa]s?|espess[oa]s?|irregular(?:es)?|>=?\s*4\s*mm)\b/).sim;
+    const septos = temNegacao(f, /\bseptos?\b/).sim;
+    const muitos = temNegacao(f, /\b(multiplos|numerosos|inumeros|>=?\s*4\s*septos)\b/).sim;
+    const calc = temNegacao(f, /\bcalcificac\w*\b/).sim;
 
     let cat = "Bosniak I";
     if (nod.sim && realce.sim) cat = "Bosniak IV";
     else if ((espesso || nod.sim) && realce.sim) cat = "Bosniak III";
-    else if (muitos || (septos && realce.sim) || /\bminimamente espess/.test(f) || (uh !== null && uh > 20 && mm !== null && mm > 30)) cat = "Bosniak IIF";
+    else if (muitos || minEsp || (uh !== null && uh > 20 && mm !== null && mm > 30)) cat = "Bosniak IIF";
     else if (septos || calc || (uh !== null && uh > 20)) cat = "Bosniak II";
 
     const ladoStr = lado ? ` no rim ${lado}` : " renal";
@@ -23048,14 +23059,15 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
 
   function avaliarFleischner(texto) {
     const f = fold(texto);
-    const mm = extrairTamanhoMm(f);
+    const solM = f.match(/componente solido\s*(?:de\s*)?(\d+(?:[.,]\d+)?)\s*(mm|cm)/);
+    const solMm = solM ? (/^c/.test(solM[2]) ? num(solM[1]) * 10 : num(solM[1])) : null;
+    const fSemSol = solM ? f.replace(solM[0], " ") : f;
+    const mm = extrairTamanhoMm(fSemSol);
     const tipo = /\b(semissolido|semi-solido|parte solida|misto)\b/.test(f) ? "ps"
       : /\b(vidro fosco|nao solido|subsolido)\b/.test(f) ? "vf" : "solido";
     const multi = /\b(multiplos|mais de um|varios)\b/.test(f);
     const alto = /\b(alto risco|tabagis|enfisema|historia familiar)\b/.test(f);
     const baixo = /\b(baixo risco|nao tabagista|sem risco)\b/.test(f);
-    const solM = f.match(/componente solido\s*(?:de\s*)?(\d+(?:[.,]\d+)?)\s*(mm|cm)/);
-    const solMm = solM ? ( /^c/.test(solM[2]) ? num(solM[1]) * 10 : num(solM[1]) ) : null;
 
     let rec = "completar diâmetro do nódulo";
     if (mm !== null) {
@@ -23102,8 +23114,10 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     const comp = /\bsolido\b/.test(f) ? 2 : /\bmisto\b/.test(f) ? 1 : /\b(cistico|espongiforme)\b/.test(f) ? 0 : null;
     const eco = /\bmuito hipoecoico\b/.test(f) ? 3 : /\bhipoecoico\b/.test(f) ? 2 : /\b(isoecoico|hiperecoico)\b/.test(f) ? 1 : /\banecoico\b/.test(f) ? 0 : null;
     const forma = /\bmais alto que largo\b/.test(f) ? 3 : 0;
-    const marg = /\bextensao extratireoidiana\b/.test(f) ? 3 : /\b(lobulad|irregular)\b/.test(f) ? 2 : 0;
-    const focos = /\b(microcalcificac|focos pontuais)\b/.test(f) ? 3 : /\b(periferica|anel)\b/.test(f) ? 2 : /\bmacrocalcificac/.test(f) ? 1 : 0;
+    const marg = /\bextensao extratireoidiana\b/.test(f) ? 3 : /\b(lobulad\w*|irregular\w*)\b/.test(f) ? 2 : 0;
+    const focos = (/\b(microcalcificac\w*|focos pontuais)\b/.test(f) ? 3 : 0)
+      + (/\b(periferica\w*|anel)\b/.test(f) ? 2 : 0)
+      + (/\bmacrocalcificac\w*\b/.test(f) ? 1 : 0);
 
     if (comp !== null) pts += comp;
     if (eco !== null) pts += eco;
