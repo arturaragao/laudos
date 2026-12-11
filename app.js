@@ -1,4 +1,4 @@
-window.__SITE_VERSION__ = "197a195 · 11/12 15:46";
+window.__SITE_VERSION__ = "b3a055e · 11/12 16:04";
 /* ============ FORMATAÇÃO ============ */
 const FORMAT = {
   font: "Arial", size: "11pt",
@@ -19117,7 +19117,16 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     if (d.perfil) aplicarPerfilPacs(d.perfil, false);
 
     const texto = String(d.textoExistente || "");
-    const exame = String(d.exame || "").trim();
+    let exame = String(d.exame || "").trim();
+    if (!exame && !texto.trim()) {
+      try {
+        const r = await fetch(PONTE + "/pacs/exame", { cache: "no-store" });
+        if (r.ok) {
+          const snap = await r.json();
+          if (snap?.procedimento) exame = String(snap.procedimento).trim();
+        }
+      } catch (_) {}
+    }
     const folhaOcupada = sheetHasContent() && !modelIntact();
 
     if (texto.trim()) {
@@ -19130,12 +19139,16 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     if (exame) {
       const ex = ui.pacs?.matchExamPacs ? ui.pacs.matchExamPacs(exame, EXAMS) : (typeof matchExamTasy === "function" ? matchExamTasy(exame) : null);
       if (ex) {
-        if (folhaOcupada) ui.newTab(ex.id);
-        else if (ex.id !== current.id) selectExam(ex.id, false);
-        else { loadModel(ex); focusSheet(); }
-        setStatus(`PACS: ${exame} → máscara ${fullName(ex)}.`, "ok");
+        if (!folhaOcupada && typeof current !== "undefined" && ex.id === current.id) {
+          loadModel(ex);
+          focusSheet();
+        } else {
+          ui.newTab(ex.id);
+          focusSheet();
+        }
+        setStatus(`PACS: ${exame} → ${fullName(ex)}.`, "ok");
       } else {
-        if (folhaOcupada) ui.newTab(current.id);
+        ui.newTab(current.id);
         focusSheet();
         setStatus(`PACS: ${exame} (escolha a máscara manualmente).`);
       }
@@ -23368,8 +23381,16 @@ Responda APENAS com um JSON válido (sem markdown):
   function posicionarAbaixo(el, bloco, maxW = 380) {
     if (!el || !bloco) return;
     const r = bloco.getBoundingClientRect();
-    el.style.left = Math.max(10, Math.min(innerWidth - maxW - 10, r.left)) + "px";
-    el.style.top = Math.min(innerHeight - 240, Math.max(48, r.bottom + 6)) + "px";
+    const w = Math.min(maxW, innerWidth - 20);
+    const h = el.offsetHeight || 260;
+    const left = Math.max(10, Math.min(innerWidth - w - 10, r.left));
+    let top = r.bottom + 6;
+    if (top + h > innerHeight - 54 && r.top - h - 6 >= 48) {
+      top = r.top - h - 6;
+    }
+    top = Math.max(48, Math.min(innerHeight - h - 10, top));
+    el.style.left = left + "px";
+    el.style.top = top + "px";
   }
 
   function desenharMenu(bloco, query) {
@@ -23443,27 +23464,29 @@ Responda APENAS com um JSON válido (sem markdown):
 
     const head = document.createElement("div");
     head.className = "v2-calc-head";
-    head.innerHTML = `<strong>${esc(item.titulo)}</strong><span class="v2-calc-ia-pill">${esc(iaTag)}</span>`;
+    const titleBox = document.createElement("div");
+    titleBox.className = "v2-calc-head-title";
+    titleBox.innerHTML = `<strong>${esc(item.titulo)}</strong><span class="v2-calc-ia-pill">${esc(iaTag)}</span>`;
     const acoes = document.createElement("div");
     acoes.className = "v2-calc-head-actions";
     const btnOk = document.createElement("button");
-    btnOk.type = "button"; btnOk.className = "v2-calc-run"; btnOk.textContent = "Avaliar (Enter)";
+    btnOk.type = "button"; btnOk.className = "v2-calc-run"; btnOk.textContent = "Avaliar ↵";
     btnOk.onmousedown = e => e.preventDefault();
     btnOk.onclick = () => executarAvaliacaoAtiva(true);
     const btnX = document.createElement("button");
-    btnX.type = "button"; btnX.textContent = "×"; btnX.title = "Fechar (Esc)";
+    btnX.type = "button"; btnX.className = "v2-calc-close"; btnX.textContent = "×"; btnX.title = "Fechar (Esc)";
     btnX.onmousedown = e => e.preventDefault();
     btnX.onclick = limparBlocoAtivo;
     acoes.append(btnOk, btnX);
-    head.append(acoes);
+    head.append(titleBox, acoes);
     guideEl.append(head);
 
     const body = document.createElement("div");
     body.className = "v2-calc-guide-body";
     const campos = (item.ficha?.secoes || []).flatMap(s => s.campos || []);
-    for (const c of campos.slice(0, 12)) {
+    for (const c of campos) {
       const row = document.createElement("div");
-      row.className = "v2-calc-field";
+      row.className = "v2-calc-field" + (c.tipo === "check" ? " v2-calc-field-check" : "");
       if (c.tipo === "check") {
         const b = document.createElement("button");
         b.type = "button"; b.className = "v2-calc-pill"; b.textContent = c.rotulo;
@@ -23476,10 +23499,12 @@ Responda APENAS com um JSON válido (sem markdown):
         row.append(b);
       } else if (c.tipo === "select" || c.tipo === "multi") {
         const lbl = document.createElement("span");
-        lbl.className = "v2-calc-lbl"; lbl.textContent = c.rotulo + ":";
+        lbl.className = "v2-calc-lbl"; lbl.textContent = c.rotulo;
         row.append(lbl);
         const ops = (c.opcoes || []).filter(o => o && (o.rotulo || o.valor) && o.rotulo !== "—");
         if (ops.length <= 5) {
+          const wrap = document.createElement("div");
+          wrap.className = "v2-calc-pills";
           for (const op of ops) {
             const val = op.valor || op.rotulo;
             const b = document.createElement("button");
@@ -23495,12 +23520,13 @@ Responda APENAS com um JSON válido (sem markdown):
               } else {
                 const ja = estadoAtivo.selecoes[c.rotulo] === val;
                 estadoAtivo.selecoes[c.rotulo] = ja ? "" : val;
-                row.querySelectorAll(".v2-calc-pill").forEach(x => x.classList.remove("on"));
+                wrap.querySelectorAll(".v2-calc-pill").forEach(x => x.classList.remove("on"));
                 if (!ja) b.classList.add("on");
               }
             };
-            row.append(b);
+            wrap.append(b);
           }
+          row.append(wrap);
         } else {
           const sel = document.createElement("select");
           sel.className = "v2-calc-sel";
@@ -23511,7 +23537,7 @@ Responda APENAS com um JSON válido (sem markdown):
         }
       } else {
         const lbl = document.createElement("span");
-        lbl.className = "v2-calc-lbl"; lbl.textContent = c.rotulo + ":";
+        lbl.className = "v2-calc-lbl"; lbl.textContent = c.rotulo;
         const inp = document.createElement("input");
         inp.type = "text"; inp.className = "v2-calc-inp";
         inp.placeholder = c.unidade || "";
@@ -23523,10 +23549,10 @@ Responda APENAS com um JSON válido (sem markdown):
     }
     const statusLine = document.createElement("div");
     statusLine.className = "v2-calc-guide-status";
-    statusLine.textContent = "Escreva ou dite na linha e/ou marque acima. Enter avalia.";
+    statusLine.textContent = "Escreva ou dite na linha e/ou marque acima. Enter avalia · Esc fecha.";
     guideEl.append(body, statusLine);
     document.body.append(guideEl);
-    posicionarAbaixo(guideEl, bloco, 460);
+    posicionarAbaixo(guideEl, bloco, 680);
   }
 
   function atualizarConclusao(calcId, frase) {
@@ -23564,11 +23590,13 @@ Responda APENAS com um JSON válido (sem markdown):
     guideEl.replaceChildren();
     const head = document.createElement("div");
     head.className = "v2-calc-head";
-    head.innerHTML = `<strong>${esc(res.nome || "")} · ${esc(res.categoria || "")}</strong>`;
+    const titleBox = document.createElement("div");
+    titleBox.className = "v2-calc-head-title";
+    titleBox.innerHTML = `<strong>${esc(res.nome || "")} · ${esc(res.categoria || "")}</strong>`;
     const btnX = document.createElement("button");
-    btnX.type = "button"; btnX.textContent = "×"; btnX.title = "Fechar (Esc)";
+    btnX.type = "button"; btnX.className = "v2-calc-close"; btnX.textContent = "×"; btnX.title = "Fechar (Esc)";
     btnX.onclick = fecharGuia;
-    head.append(btnX);
+    head.append(titleBox, btnX);
     guideEl.append(head);
 
     if ((res.faltando && res.faltando.length) || (res.podeMudar && res.podeMudar.length)) {
@@ -23578,7 +23606,7 @@ Responda APENAS com um JSON válido (sem markdown):
       for (const m of (res.podeMudar || [])) { const li = document.createElement("li"); li.textContent = "Atenção: " + m; ul.append(li); }
       guideEl.append(ul);
     }
-    posicionarAbaixo(guideEl, bloco, 460);
+    posicionarAbaixo(guideEl, bloco, 680);
   }
 
   async function executarAvaliacaoAtiva(criarProximaLinha = true) {
@@ -23669,19 +23697,20 @@ Responda APENAS com um JSON válido (sem markdown):
     }
   });
 
-  sheetEl.addEventListener("keydown", e => {
+  window.addEventListener("keydown", e => {
     if (menuEl) {
-      if (e.key === "ArrowDown") { e.preventDefault(); e.stopPropagation(); moverSelecaoMenu(1); return; }
-      if (e.key === "ArrowUp") { e.preventDefault(); e.stopPropagation(); moverSelecaoMenu(-1); return; }
+      if (e.key === "ArrowDown") { e.preventDefault(); e.stopImmediatePropagation(); moverSelecaoMenu(1); return; }
+      if (e.key === "ArrowUp") { e.preventDefault(); e.stopImmediatePropagation(); moverSelecaoMenu(-1); return; }
       if (e.key === "Enter" && menuItens.length) {
-        e.preventDefault(); e.stopPropagation();
-        const b = blocoDoCursor();
+        e.preventDefault(); e.stopImmediatePropagation();
+        const b = estadoAtivo?.bloco || blocoDoCursor();
         if (b) escolherCalculadora(b, menuItens[menuIdx]);
         return;
       }
-      if (e.key === "Escape") { e.preventDefault(); fecharMenu(); return; }
+      if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); fecharMenu(); return; }
     }
     if (e.key === "Escape" && (guideEl || estadoAtivo)) {
+      e.preventDefault(); e.stopImmediatePropagation();
       limparBlocoAtivo();
       return;
     }
@@ -23689,20 +23718,26 @@ Responda APENAS com um JSON válido (sem markdown):
       const b = blocoDoCursor();
       if (b && b === estadoAtivo.bloco) {
         e.preventDefault();
-        e.stopPropagation();
+        e.stopImmediatePropagation();
         executarAvaliacaoAtiva(true);
+        return;
       }
+    }
+    if (e.ctrlKey && e.shiftKey && (e.code === "KeyC" || (e.key || "").toLowerCase() === "c")) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const b = blocoDoCursor();
+      if (!b) { setStatus("Coloque o cursor em uma linha dos Achados primeiro."); return; }
+      if (estadoAtivo) { limparBlocoAtivo(); return; }
+      desenharMenu(b, "");
     }
   }, true);
 
-  window.addEventListener("keydown", e => {
-    if (!(e.ctrlKey && e.shiftKey && (e.code === "KeyC" || (e.key || "").toLowerCase() === "c"))) return;
-    e.preventDefault();
-    const b = blocoDoCursor();
-    if (!b) { setStatus("Coloque o cursor em uma linha dos Achados primeiro."); return; }
-    if (estadoAtivo) { limparBlocoAtivo(); return; }
-    desenharMenu(b, "");
-  }, true);
+  document.addEventListener("pointerdown", e => {
+    if (menuEl && !menuEl.contains(e.target) && !sheetEl.contains(e.target)) {
+      fecharMenu();
+    }
+  });
 
   ui.calcInline = API;
 })(typeof window !== "undefined" ? window : globalThis);
