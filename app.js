@@ -1,4 +1,4 @@
-window.__SITE_VERSION__ = "9578b26 · 11/12 17:58";
+window.__SITE_VERSION__ = "4ae25ed · 11/12 18:15";
 /* ============ FORMATAÇÃO ============ */
 const FORMAT = {
   font: "Arial", size: "11pt",
@@ -5248,7 +5248,13 @@ window.tutuSite.appReady = true;
   let leftPinned = store.get("v2LeftMini") !== "1" && !mobile.matches;
   let leftPeekTimer = null;
   const showLeft = open => {
-    app.classList.toggle("left-mini", !open);
+    if (leftPinned) {
+      app.classList.toggle("left-mini", !open);
+      app.classList.remove("left-peek");
+    } else {
+      app.classList.add("left-mini");
+      app.classList.toggle("left-peek", !!open);
+    }
     leftToggle.setAttribute("aria-expanded", String(open));
     leftToggle.setAttribute("aria-pressed", String(leftPinned));
     leftToggle.title = leftPinned ? "Desafixar máscaras · Ctrl+E" : "Fixar máscaras · Ctrl+E";
@@ -5256,6 +5262,7 @@ window.tutuSite.appReady = true;
   const setLeftPinned = pinned => {
     clearTimeout(leftPeekTimer);
     leftPinned = pinned;
+    app.classList.remove("left-peek");
     store.set("v2LeftMini", pinned ? "0" : "1");
     $("setCollapse").value = pinned ? "0" : "1";
     showLeft(pinned);
@@ -5271,13 +5278,20 @@ window.tutuSite.appReady = true;
   let rightPeekTimer = null;
   const rightToggle = $("rightToggle");
   const showRight = open => {
-    app.classList.toggle("right-mini", !open);
+    if (rightPinned) {
+      app.classList.toggle("right-mini", !open);
+      app.classList.remove("right-peek");
+    } else {
+      app.classList.add("right-mini");
+      app.classList.toggle("right-peek", !!open);
+    }
     rightToggle.setAttribute("aria-expanded", String(open));
     rightToggle.setAttribute("aria-pressed", String(rightPinned));
     rightToggle.title = rightPinned ? "Desafixar ferramentas · Ctrl ]" : "Fixar ferramentas · Ctrl ]";
   };
   const setRightPinned = pinned => {
     clearTimeout(rightPeekTimer); rightPinned = pinned;
+    app.classList.remove("right-peek");
     store.set("v2RightMini", pinned ? "0" : "1"); showRight(pinned);
   };
   ui.toggleRight = () => setRightPinned(!rightPinned);

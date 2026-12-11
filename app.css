@@ -497,8 +497,9 @@ body.tutu-v2.v2-hud { box-sizing:border-box; min-width:0; height:100dvh; padding
 .tutu-v2 #laudo .chg, .tutu-v2 #laudo ins { background:var(--p-green); color:var(--changed); text-decoration:underline; border-bottom:1px solid #6f9e6a; }
 .tutu-v2 #laudo del.rm, .tutu-v2 #laudo .rmline { background:var(--p-red); color:var(--crit); text-decoration:line-through; }
 #v2Right { grid-area:right; padding:12px; border-left:1px solid var(--line); overflow:auto; display:flex; flex-direction:column; gap:10px; }
-#leftToggle, #rightToggle { align-self:start; font-size:22px!important; line-height:1; min-width:32px; }
-#rightToggle { align-self:end; }
+#leftToggle, #rightToggle { width:36px; height:36px; min-width:36px; min-height:36px; padding:0 !important; display:inline-flex; align-items:center; justify-content:center; font-size:20px !important; line-height:1; flex-shrink:0; }
+#leftToggle { align-self:flex-start; }
+#rightToggle { align-self:flex-end; }
 #rightTabs { display:flex; gap:2px; background:var(--panel); border-radius:12px; padding:3px; flex-shrink:0; }
 .tutu-v2 #rightTabs button { flex:1; padding:5px 2px; font-size:12px; border-color:transparent; background:transparent; }
 #rightTabs button b { display:inline; margin-right:3px; }
@@ -538,14 +539,34 @@ body.tutu-v2.v2-hud { box-sizing:border-box; min-width:0; height:100dvh; padding
 .tutu-v2 #tutuApp.left-mini.right-mini { grid-template-columns:56px minmax(0,1fr) 64px; }
 #tutuApp.left-mini #v2Left { padding:10px 8px; overflow:hidden; }
 #tutuApp.left-mini #leftBody { display:none; }
-#tutuApp.left-mini #leftToggle { padding:4px 6px; align-self:center; }
+#tutuApp.left-mini #leftToggle { align-self:center; }
 #tutuApp.right-mini #v2Right { padding:10px 4px; }
 #tutuApp.right-mini .v2-panel { display:none; }
 #tutuApp.right-mini #rightTabs { display:flex; flex-direction:column; align-items:stretch; }
 #tutuApp.right-mini #rightTabs button { flex:none; min-height:40px; }
 #tutuApp.right-mini #rightTabs button b { display:block; margin:0; font-size:18px; }
 #tutuApp.right-mini #rightTabs button span { display:none; }
-#tutuApp.right-mini #rightToggle { padding:4px 6px; align-self:center; }
+#tutuApp.right-mini #rightToggle { align-self:center; }
+
+/* Gavetas laterais flutuantes ao passar o mouse (não empurram a folha central) */
+#tutuApp.left-peek #v2Left {
+  position:fixed; left:0; top:48px; bottom:48px; width:256px; z-index:85;
+  background:var(--paper) !important; border-right:1px solid var(--line);
+  box-shadow:6px 0 24px rgba(0,0,0,0.12); overflow:auto; padding:10px 12px;
+}
+#tutuApp.left-peek #leftToggle { align-self:flex-start; }
+#tutuApp.left-peek #leftBody { display:flex !important; }
+#tutuApp.right-peek #v2Right {
+  position:fixed; right:0; top:48px; bottom:48px; width:330px; z-index:85;
+  background:var(--paper) !important; border-left:1px solid var(--line);
+  box-shadow:-6px 0 24px rgba(0,0,0,0.12); overflow:auto; padding:10px 12px;
+}
+#tutuApp.right-peek #rightToggle { align-self:flex-end; }
+#tutuApp.right-peek .v2-panel { display:flex !important; }
+#tutuApp.right-peek #rightTabs { flex-direction:row !important; }
+#tutuApp.right-peek #rightTabs button { flex:1 !important; min-height:32px !important; }
+#tutuApp.right-peek #rightTabs button b { display:inline !important; margin-right:3px !important; font-size:13px !important; }
+#tutuApp.right-peek #rightTabs button span { display:inline !important; }
 .tutu-v2 #setModal.v2-settings[hidden] { display:none!important; }
 .tutu-v2 #setModal.v2-settings { position:fixed; inset:0; z-index:120; display:flex; align-items:center; justify-content:center; padding:24px; background:rgba(48,39,25,.48); backdrop-filter:blur(3px); }
 body.tutu-v2.sepia-night #setModal.v2-settings { background:rgba(15,12,9,.68); }
