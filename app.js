@@ -1,4 +1,4 @@
-window.__SITE_VERSION__ = "6ab05d2 · 11/12 23:03";
+window.__SITE_VERSION__ = "98b4432 · 11/12 23:11";
 /* ============ FORMATAÇÃO ============ */
 const FORMAT = {
   font: "Arial", size: "11pt",
@@ -34412,6 +34412,19 @@ Responda APENAS com um JSON válido (sem markdown):
     return removeu;
   }
 
+  // "30mm" -> "30 mm": o navegador come o espaço do fim do campo ao digitar depois do " x ".
+  function espacoUnidade(par) {
+    if (!par || !par.isConnected) return;
+    const w = document.createTreeWalker(par, NodeFilter.SHOW_TEXT);
+    let ant = "", n;
+    while ((n = w.nextNode())) {
+      let v = n.nodeValue.replace(/(\d)(mm|cm)\b/g, "$1 $2");
+      if (/^(mm|cm)\b/.test(v) && /\d$/.test(ant)) v = " " + v;
+      if (v !== n.nodeValue) n.nodeValue = v;
+      if (v) ant = v;
+    }
+  }
+
   document.addEventListener("keydown", e => {
     if (e.key !== "Enter" || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
     const d = D(); const el = d?.editando?.();
@@ -34430,7 +34443,8 @@ Responda APENAS com um JSON válido (sem markdown):
       return;
     }
     // Depois que o campo é confirmado, preenche o volume da linha (e o total, se for o caso).
-    setTimeout(() => { preencherVolumes(); recalcular(); }, 0);
+    const par = el.closest("p, div, li");
+    setTimeout(() => { espacoUnidade(par); preencherVolumes(); recalcular(); }, 0);
   }, true);
   let timer = null;
   sheet.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(() => { preencherVolumes(); recalcular(); }, 700); });
