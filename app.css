@@ -1742,8 +1742,9 @@ body.tutu-v2:not(.sepia-night) #laudo { background:#ffffff; border-color:transpa
 /* 11/12/2026 (Artur): balão do "?" opaco, por cima de tudo e sem roubar o mouse. */
 #leoradDialog .leorad-ajuda-tip.leorad-tip-on { display:block; pointer-events:none; background:var(--paper, #fff); border:1px solid var(--line, #ddd); opacity:1; }
 /* 11/12/2026 (Artur): texto do "?" abaixo de Inserir/Copiar, inteiro, sem rolagem nem corte. */
-#leoradDialog .leorad-ajuda-fixa { min-height:0; max-height:none; overflow:visible; margin-top:2px; }
-#leoradDialog .leorad-ajuda-fixa:empty { display:none; }
+/* 12/12/2026 (Artur): espaço fixo e reservado acima da prévia para o texto do "?"; a prévia não sobe nem desce. */
+#leoradDialog .leorad-ajuda-fixa { display:block; box-sizing:border-box; height:4.8em; min-height:4.8em; max-height:4.8em; overflow-y:auto; margin:2px 0 6px; padding:4px 8px; font-size:12px; line-height:1.3; border-radius:8px; }
+#leoradDialog .leorad-ajuda-fixa:empty { display:block; background:transparent; border:1px dashed color-mix(in srgb, var(--p-lilac, #e9e2f5) 80%, transparent); }
 #leoradDialog .leorad-conduta { cursor:pointer; user-select:none; }
 /* 11/12/2026 (Artur): sem barra lateral de ferramentas; só o botão de calculadora (menor) e os ícones de ação logo abaixo. */
 .tutu-v2 #tutuApp.v2-sem-lateral.right-mini { grid-template-columns:var(--v2-left-width,240px) minmax(0,1fr) 50px; }

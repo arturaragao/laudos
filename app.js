@@ -1,4 +1,4 @@
-window.__SITE_VERSION__ = "a55187d · 11/12 23:24";
+window.__SITE_VERSION__ = "d715490 · 11/12 23:43";
 /* ============ FORMATAÇÃO ============ */
 const FORMAT = {
   font: "Arial", size: "11pt",
@@ -13738,6 +13738,12 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
           if (out !== undefined && out !== null) { values[c.id] = out; scores[c.id] = out; }
           continue;
         }
+        if (c.tipo === "funcao" && typeof c.fn === "function") {
+          // 12/12/2026: texto montado por função própria da ficha (frases que dependem de combinações).
+          const out = c.fn(values);
+          if (out !== undefined && out !== null && out !== "") { values[c.id] = out; scores[c.id] = out; }
+          continue;
+        }
         if (c.tipo === "formula") {
           const inputs = { ...values };
           // Ausência conhecida permanece indeterminada; nunca vira uma medida zero.
@@ -14479,13 +14485,17 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     const ajudaFixa = node("p"); ajudaFixa.className = "leorad-ajuda-fixa"; ajudaFixa.setAttribute("aria-live", "polite");
     const ajudaDe = el => {
       if (!el || !form.contains(el)) return "";
-      const own = el.getAttribute?.("aria-description");
+      const own = el.closest?.("[aria-description]")?.getAttribute("aria-description");
       if (own) return own;
       const fld = el.closest?.(".leorad-field");
       return fld?.querySelector(":scope > label .leorad-ajuda, :scope > .leorad-check-row label .leorad-ajuda")?.dataset.tip || "";
     };
-    form.addEventListener("focusin", e => { ajudaFixa.textContent = ajudaDe(e.target); });
-    form.addEventListener("focusout", e => { if (!form.contains(e.relatedTarget)) ajudaFixa.textContent = ""; });
+    // 12/12/2026 (Artur): o texto do "?" aparece no espaço fixo acima da prévia ao passar o mouse ou selecionar; não some ao sair.
+    const mostraAjuda = t => { if (ajudaFixa.textContent !== t) ajudaFixa.textContent = t; };
+    form.addEventListener("focusin", e => { const t = ajudaDe(e.target); if (t) { ajudaFixa.dataset.sel = t; mostraAjuda(t); } });
+    form.addEventListener("click", e => { const t = ajudaDe(e.target); if (t) { ajudaFixa.dataset.sel = t; mostraAjuda(t); } });
+    form.addEventListener("mouseover", e => { const t = ajudaDe(e.target); mostraAjuda(t || ajudaFixa.dataset.sel || ""); });
+    form.addEventListener("mouseleave", () => mostraAjuda(ajudaFixa.dataset.sel || ""));
     prevCol.append(prevLabel, ajudaFixa, tabsEl, preview, condutaEl, resumoEl, status, actions, avisoEl);
     workspace.append(formCol, prevCol);
 
@@ -14569,6 +14579,8 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     state = active(allFields, defaults(allFields));
     for (const f of allFields) if (isCondutaCheck(f)) state[f.id] = false;
     titleEl.textContent = ficha.titulo || "Ferramenta";
+    const ajF = document.querySelector("#leoradDialog .leorad-ajuda-fixa");
+    if (ajF) { ajF.textContent = ""; ajF.dataset.sel = ""; }
     if (avisoEl) {
       avisoEl.textContent = ficha.aviso || "";
       avisoEl.hidden = !ficha.aviso;
@@ -24396,197 +24408,367 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
   ]
 });
 
-/* Calculadora própria: Doppler arterial de membro inferior (12/12/2026, pedido do Artur) — estenoses por razão de velocidades, oclusões, ateromatose, stents e ITB. Conteúdo escrito a partir das publicações primárias. */
+/* Calculadora própria: Doppler arterial de membro inferior (12/12/2026, pedido do Artur).
+   Texto das frases e da conclusão no padrão dos laudos definitivos do próprio Artur (banco de preliminares/definitivos).
+   Graus pela razão de velocidades de pico sistólico (Cossman 1989; Ranke 1992); estenose intra-stent da AFS (Baril 2009). */
 {
-  const SEG = [
-    ["afc", "Artéria femoral comum"], ["afp", "Artéria femoral profunda (segmento proximal)"], ["afs", "Artéria femoral superficial"],
-    ["pop", "Artéria poplítea"], ["ta", "Artéria tibial anterior"], ["tp", "Artéria tibial posterior"], ["fib", "Artéria fibular"]];
-  const nome = n => n.replace(" (segmento proximal)", "");
-  const comLado = (n, extra = "") => n.includes("(segmento") ? `${nome(n)} {{lado}}${extra} (segmento proximal)` : `${n} {{lado}}${extra}`;
-  const G50 = "estenose hemodinamicamente significativa (50–69%)", G70 = "estenose hemodinamicamente significativa (≥ 70%)",
-    GM = "estenose sem repercussão hemodinâmica significativa (< 50%)",
-    V50 = "estenose provavelmente ≥ 50% (pela velocidade de pico sistólico)", V70 = "estenose provavelmente ≥ 70% (pela velocidade de pico sistólico)";
-  const S50 = "estenose intra-stent ≥ 50%", S80 = "estenose intra-stent ≥ 80%", S0 = "sem estenose intra-stent significativa";
-  const ONDAS = [{ valor: "trifásico", rotulo: "Trifásico" }, { valor: "bifásico", rotulo: "Bifásico" }, { valor: "monofásico", rotulo: "Monofásico" },
-    { valor: "monofásico com padrão tardus parvus", rotulo: "Tardus parvus" }, { valor: "", rotulo: "—" }];
-  const ONDA_AJ = "Trifásico é o normal em repouso. Bifásico pode ser normal em idosos. Monofásico e tardus parvus indicam doença significativa a montante.";
-  const TERCO = [{ valor: "", rotulo: "—" }, { valor: "na origem", rotulo: "Origem" }, { valor: "no terço proximal", rotulo: "Proximal" },
-    { valor: "no terço médio", rotulo: "Médio" }, { valor: "no terço distal", rotulo: "Distal" }];
-  const campos = (s, i) => {
-    const st = v => ({ campo: s + "_st", igual: v }), stEm = v => ({ campo: s + "_st", em: v });
-    const depois = SEG.slice(i + 1, i + 3).map(([, n]) => ({ valor: "com recanalização na " + nome(n).toLowerCase(), rotulo: nome(n).replace("Artéria ", "") }));
-    return [
-      { id: s + "_st", rotulo: "Situação", tipo: "select", opcoes: [
-        { valor: "normal", rotulo: "Pérvia" }, { valor: "estenose", rotulo: "Estenose" }, { valor: "oclusao", rotulo: "Oclusão" },
-        { valor: "stent", rotulo: "Stent" }, { valor: "nao", rotulo: "Não avaliada" }] },
-      { id: s + "_at", rotulo: "Ateromatose", tipo: "select", opcoes: [{ valor: "", rotulo: "—" },
-        { valor: "incipiente", rotulo: "Incipiente" }, { valor: "difusa", rotulo: "Difusa" }, { valor: "acentuada", rotulo: "Acentuada" }] },
-      { id: s + "_sombra", rotulo: "Sombra acústica das placas prejudica a avaliação da luz", tipo: "check", mostrarSe: { campo: s + "_at", em: ["difusa", "acentuada"] } },
-      { id: s + "_onda", rotulo: "Fluxo (antes da estenose, se houver)", tipo: "select", ajuda: ONDA_AJ, opcoes: ONDAS, mostrarSe: stEm(["normal", "estenose", "stent"]) },
-      { id: s + "_stent", rotulo: "Stent", tipo: "select", mostrarSe: st("stent"), opcoes: [
-        { valor: "pérvio, sem sinais de estenose intra-stent", rotulo: "Pérvio" }, { valor: "com estenose intra-stent", rotulo: "Estenose" }, { valor: "ocluído", rotulo: "Ocluído" }] },
-      { id: s + "_terco", rotulo: "Local", tipo: "select", opcoes: TERCO, mostrarSe: stEm(["estenose", "stent"]) },
-      { id: s + "_vps", rotulo: "VPS na estenose", tipo: "numero", unidade: "cm/s", ajuda: "Maior velocidade no jato, ângulo ≤ 60° com o cursor alinhado ao fluxo.",
-        mostrarSe: { algum: [st("estenose"), { todos: [st("stent"), { campo: s + "_stent", igual: "com estenose intra-stent" }] }] } },
-      { id: s + "_pre", rotulo: "VPS pré-estenótica", tipo: "numero", unidade: "cm/s", ajuda: "Segmento normal 2 a 4 cm antes da estenose. Razão = VPS na estenose / VPS pré-estenótica.",
-        mostrarSe: { algum: [st("estenose"), { todos: [st("stent"), { campo: s + "_stent", igual: "com estenose intra-stent" }] }] } },
-      { id: s + "_pos", rotulo: "Fluxo após a estenose", tipo: "select", opcoes: ONDAS.slice(1).concat([{ valor: "", rotulo: "—" }]).filter((o, k, a) => a.findIndex(x => x.valor === o.valor) === k), mostrarSe: st("estenose"), padrao: "" },
-      { id: s + "_seq", rotulo: "Estenoses sequenciais no segmento", tipo: "check", mostrarSe: st("estenose") },
-      { id: s + "_oc", rotulo: "Extensão da oclusão", tipo: "select", mostrarSe: st("oclusao"), opcoes: [{ valor: "", rotulo: "—" },
-        { valor: "desde a origem", rotulo: "Desde a origem" }, { valor: "a partir do terço proximal", rotulo: "Desde o proximal" },
-        { valor: "a partir do terço médio", rotulo: "Desde o médio" }, { valor: "a partir do terço distal", rotulo: "Desde o distal" },
-        { valor: "em toda a extensão", rotulo: "Toda a extensão" }] },
-      { id: s + "_recan", rotulo: "Recanalização", tipo: "select", mostrarSe: st("oclusao"), opcoes: [{ valor: "", rotulo: "—" },
-        { valor: "com recanalização no terço médio", rotulo: "Terço médio" }, { valor: "com recanalização no terço distal", rotulo: "Terço distal" },
-        ...depois, { valor: "sem recanalização identificada", rotulo: "Não recanaliza" }] },
-      { id: s + "_ronda", rotulo: "Fluxo após a recanalização", tipo: "select", mostrarSe: { todos: [st("oclusao"), { campo: s + "_recan", preenchido: true },
-        { nao: { campo: s + "_recan", igual: "sem recanalização identificada" } }] }, padrao: "", opcoes: [{ valor: "", rotulo: "—" },
-        { valor: "monofásico", rotulo: "Monofásico" }, { valor: "monofásico com padrão tardus parvus", rotulo: "Tardus parvus" }, { valor: "bifásico", rotulo: "Bifásico" }] }
-    ];
+  // Artérias na ordem do laudo. seg = segmentos que podem ser marcados.
+  const ART = [
+    { s: "afc", curto: "femoral comum", seg: ["proximal", "médio", "distal"] },
+    { s: "afs", curto: "femoral superficial", seg: ["proximal", "médio", "distal"] },
+    { s: "afp", curto: "femoral profunda", seg: ["proximal"], prox: true },
+    { s: "pop", curto: "poplítea", seg: ["proximal", "médio", "distal"] },
+    { s: "ta", curto: "tibial anterior", seg: ["proximal", "médio", "distal"] },
+    { s: "tp", curto: "tibial posterior", seg: ["proximal", "médio", "distal"] },
+    { s: "fib", curto: "fibular", seg: ["proximal", "médio", "distal"] }];
+  const POR = Object.fromEntries(ART.map(a => [a.s, a]));
+  const SEGUINTE = { afc: "afs", afs: "pop", afp: null, pop: "ta", ta: null, tp: null, fib: null };
+  const lista = a => a.length < 2 ? (a[0] || "") : a.slice(0, -1).join(", ") + " e " + a[a.length - 1];
+  const cap = t => t.replace(/^./, c => c.toUpperCase());
+  const arr = v => Array.isArray(v) ? v : (v == null || v === "" ? [] : [v]);
+  const num = v => { const n = Number(String(v ?? "").replace(",", ".")); return v === "" || v == null || !Number.isFinite(n) ? null : n; };
+  const dec = n => (Math.round(n * 10) / 10).toLocaleString("pt-BR", { maximumFractionDigits: 1 });
+  const nomeArt = a => "artéria " + a.curto;
+  const ORDEM = ["origem", "proximal", "médio", "distal"];
+  const ordena = segs => ORDEM.filter(x => segs.includes(x));
+  // "na origem e nos segmentos proximal e médio"
+  const local = segsIn => {
+    const segs = ordena(arr(segsIn)), partes = [], resto = segs.filter(x => x !== "origem");
+    if (segs.includes("origem")) partes.push("na origem");
+    if (resto.length) partes.push((resto.length > 1 ? "nos segmentos " : "no segmento ") + lista(resto));
+    return partes.join(" e ");
   };
-  const frasesSeg = ([s, n]) => {
-    const st = v => ({ campo: s + "_st", igual: v }), cheio = c => ({ campo: s + "_" + c, preenchido: true }), vazio = c => ({ nao: cheio(c) });
-    const est = { todos: [st("stent"), { campo: s + "_stent", igual: "com estenose intra-stent" }] };
-    return [
-      { modelo: comLado(n) + " pérvia.", quando: { campo: s + "_st", em: ["normal", "estenose"] } },
-      { modelo: comLado(n) + ` com stent {{${s}_terco}}.`, quando: st("stent") },
-      { modelo: comLado(n) + " com stent.", quando: { todos: [st("stent"), vazio("terco")] } },
-      { modelo: comLado(n) + ` ocluída {{${s}_oc}}.`, quando: st("oclusao") },
-      { modelo: comLado(n) + " ocluída.", quando: { todos: [st("oclusao"), vazio("oc")] } },
-      { modelo: comLado(n) + " não caracterizada adequadamente.", quando: st("nao") },
-      { junto: true, modelo: `, com ateromatose {{${s}_at}}.` },
-      { junto: true, modelo: ", cuja sombra acústica prejudica a avaliação da luz.", quando: { campo: s + "_sombra", igual: true } },
-      { junto: true, modelo: `, {{${s}_stent}}.` },
-      { junto: true, modelo: ", sem estenoses hemodinamicamente significativas.", quando: st("normal") },
-      { junto: true, modelo: `, com fluxo {{${s}_onda}}.` },
-      { junto: true, modelo: `, {{${s}_recan}}.` },
-      { junto: true, modelo: `, com fluxo {{${s}_ronda}} após a recanalização.` },
-      { junto: true, modelo: `. Estenose {{${s}_terco}}.`, quando: st("estenose") },
-      { junto: true, modelo: ". Estenose.", quando: { todos: [st("estenose"), vazio("terco")] } },
-      { junto: true, modelo: `, com velocidade de pico sistólico de {{${s}_vps}} cm/s.` },
-      { junto: true, modelo: `, razão de velocidades de {{${s}_rv}} em relação ao segmento pré-estenótico ({{${s}_pre}} cm/s).` },
-      { junto: true, modelo: `, compatível com {{${s}_grau}}.`, quando: st("estenose") },
-      { junto: true, modelo: `, compatível com {{${s}_stg}}.`, quando: est },
-      { junto: true, modelo: `, com fluxo {{${s}_pos}} a jusante.` },
-      { junto: true, modelo: ". Há outras estenoses sequenciais neste segmento.", quando: { campo: s + "_seq", igual: true } }
-    ];
-  };
-  const conclSeg = ([s, n]) => {
-    const st = v => ({ campo: s + "_st", igual: v }), cheio = c => ({ campo: s + "_" + c, preenchido: true }), vazio = c => ({ nao: cheio(c) });
-    const N = comLado(n);
-    return [
-      { modelo: `${N}: {{${s}_grau}} {{${s}_terco}}.`, quando: st("estenose") },
-      { modelo: `${N}: {{${s}_grau}}.`, quando: { todos: [st("estenose"), vazio("terco")] } },
-      { modelo: `${N}: oclusão {{${s}_oc}}, {{${s}_recan}}.`, quando: st("oclusao") },
-      { modelo: `${N}: oclusão {{${s}_oc}}.`, quando: { todos: [st("oclusao"), vazio("recan")] } },
-      { modelo: `${N}: oclusão, {{${s}_recan}}.`, quando: { todos: [st("oclusao"), vazio("oc")] } },
-      { modelo: `${N}: oclusão.`, quando: { todos: [st("oclusao"), vazio("oc"), vazio("recan")] } },
-      { modelo: `${N}: stent pérvio, sem estenose significativa.`, quando: { todos: [st("stent"), { campo: s + "_stent", igual: "pérvio, sem sinais de estenose intra-stent" }] } },
-      { modelo: `${N}: {{${s}_stg}}.`, quando: { todos: [st("stent"), { campo: s + "_stent", igual: "com estenose intra-stent" }] } },
-      { modelo: `${N}: oclusão do stent.`, quando: { todos: [st("stent"), { campo: s + "_stent", igual: "ocluído" }] } },
-      { modelo: `${N}: não caracterizada adequadamente.`, quando: st("nao") },
-      { modelo: `Avaliação limitada da ${N.replace(/^A/, "a")} pela sombra acústica das placas ateromatosas.`, quando: { campo: s + "_sombra", igual: true } }
-    ];
-  };
-  const regrasGrau = s => [
-    { quando: { campo: s + "_rv", minimo: 4 }, resultado: G70 },
-    { quando: { campo: s + "_rv", minimo: 2 }, resultado: G50 },
-    { quando: { campo: s + "_rv", menor: 2 }, resultado: GM },
-    { quando: { campo: s + "_vps", minimo: 400 }, resultado: V70 },
-    { quando: { campo: s + "_vps", minimo: 200 }, resultado: V50 },
-    { quando: { campo: s + "_vps", menor: 200 }, resultado: GM }];
-  const regrasStent = s => [
-    { quando: { todos: [{ campo: s + "_vps", minimo: 275 }, { campo: s + "_rv", minimo: 3.5 }] }, resultado: S80 },
-    { quando: { todos: [{ campo: s + "_vps", minimo: 190 }, { campo: s + "_rv", minimo: 1.5 }] }, resultado: S50 },
-    { quando: { algum: [{ campo: s + "_vps", preenchido: true }, { campo: s + "_rv", preenchido: true }] }, resultado: S0 }];
-  const SIGN = [G50, G70, V50, V70];
-  const alterado = { algum: SEG.flatMap(([s]) => [{ campo: s + "_st", igual: "oclusao" }, { campo: s + "_grau", em: SIGN },
-    { campo: s + "_stg", em: [S50, S80] }, { campo: s + "_stent", igual: "ocluído" }]) };
-  const algumAt = v => ({ algum: SEG.map(([s]) => ({ campo: s + "_at", igual: v })) });
-  const tardoAFC = { campo: "afc_onda", em: ["monofásico", "monofásico com padrão tardus parvus"] };
+  const deSegs = segs => (segs.length > 1 ? "dos segmentos " : "do segmento ") + lista(segs);
 
+  // Fluxo, como ele escreve.
+  const FLUXO = {
+    trifasico: "com fluxo trifásico", alta: "com fluxo de alta resistência", bifasico: "com fluxo bifásico",
+    monofasico: "com fluxo monofásico", baixa: "com fluxo de baixa resistência",
+    tardus: "com fluxo de baixa resistência e baixa velocidade, com padrão de onda “tardus-parvus”"
+  };
+  const JUSANTE = {
+    monofasico: "com fluxo monofásico a jusante", bifasico: "com fluxo bifásico a jusante", baixa: "com fluxo de baixa resistência a jusante",
+    tardus: "com fluxo monofásico e de baixa velocidade a jusante, com padrão de onda “tardus-parvus”"
+  };
+
+  // Grau da estenose: razão VPS na estenose / VPS pré-estenótica; ou o grau escolhido sem medidas.
+  const GRAUS = {
+    g50a: { achado: "de aproximadamente 50%", plural: "de aproximadamente 50%", concl: "de aproximadamente 50%", fator: "em cerca de 2x" },
+    g5069: { achado: "entre 50-69%", plural: "entre 50-69%", concl: "de 50-69%", fator: "em cerca de 2 a 4x" },
+    g70: { achado: "superior a 70%", plural: "superiores a 70%", concl: "superior a 70%", fator: "superior a 4x" },
+    gm50: { achado: "inferior a 50%", plural: "inferiores a 50%", concl: "inferior a 50%", fator: "inferior a 2x" }
+  };
+  const grauDe = (v, s, k) => {
+    const vps = num(v[`${s}_v${k}`]), pre = num(v[`${s}_p${k}`]), manual = v[`${s}_g${k}`];
+    const rv = vps != null && pre ? vps / pre : null;
+    let g = manual || null;
+    if (!g && rv != null) g = rv >= 4 ? "g70" : rv >= 2.2 ? "g5069" : rv >= 1.8 ? "g50a" : "gm50";
+    return { g: g ? GRAUS[g] : null, rv, vps, pre };
+  };
+  const fatorTxt = d => d.rv != null ? `em cerca de ${d.rv >= 3 ? Math.round(d.rv) : dec(d.rv)}x` : d.g?.fator;
+  const medidas = (v, d) => v.citar === true && d.vps != null && d.rv != null ? ` (velocidade de pico sistólico de ${dec(d.vps)} cm/s, razão de ${dec(d.rv)})` : "";
+
+  // "área de estenose no segmento médio, determinando aumento da velocidade de pico sistólico em cerca de 3x ao segmento pré-estenótico, inferindo estenose entre 50-69% da luz arterial"
+  const estenoseTxt = (v, a) => {
+    const s = a.s, d1 = grauDe(v, s, 1), l1 = local(v[s + "_l1"]), seq = v[s + "_seq"] === true;
+    if (!seq) {
+      let t = "área de estenose" + (l1 ? " " + l1 : "");
+      const f = fatorTxt(d1);
+      if (f) t += `, determinando aumento da velocidade de pico sistólico ${f} ao segmento pré-estenótico${medidas(v, d1)}`;
+      else t += ", determinando aumento focal da velocidade de pico sistólico";
+      if (d1.g) t += `, inferindo estenose ${d1.g.achado} da luz arterial`;
+      return t;
+    }
+    const d2 = grauDe(v, s, 2), l2 = local(v[s + "_l2"]);
+    let t = "áreas de estenoses sequenciais" + (l1 || l2 ? " " + lista([l1, l2].filter(Boolean)) : "");
+    const f1 = fatorTxt(d1), f2 = fatorTxt(d2);
+    if (f1 && f2) t += f1 === f2 ? `, determinando aumento da velocidade de pico sistólico ${f1} aos segmentos pré-estenóticos`
+      : `, determinando aumento da velocidade de pico sistólico ${f1} e ${f2.replace(/^em /, "")}, respectivamente, aos segmentos pré-estenóticos`;
+    else t += ", determinando aumento focal da velocidade de pico sistólico";
+    if (d1.g && d2.g) t += `, inferindo estenoses ${d1.g === d2.g ? d1.g.plural : d1.g.achado + " e " + d2.g.achado} da luz arterial`;
+    return t;
+  };
+  const estenoseConcl = (v, a) => {
+    const s = a.s, d1 = grauDe(v, s, 1), l1 = local(v[s + "_l1"]);
+    if (v[s + "_seq"] !== true) return `Estenose${d1.g ? " " + d1.g.concl : ""}${l1 ? " " + l1 : ""} da ${nomeArt(a)}.`;
+    const d2 = grauDe(v, s, 2), l2 = local(v[s + "_l2"]);
+    const p1 = [d1.g?.concl, l1].filter(Boolean).join(" "), p2 = [d2.g?.concl, l2].filter(Boolean).join(" ");
+    return `Estenoses sequenciais${p1 || p2 ? " " + lista([p1, p2].filter(Boolean)) : ""} da ${nomeArt(a)}.`;
+  };
+
+  // Oclusão: segmentos ocluídos, desde a origem, recanalização e fluxo a jusante.
+  const oclusao = (v, a) => {
+    const s = a.s, segs = ordena(arr(v[s + "_ol"])), toda = segs.length === a.seg.length;
+    const desde = v[s + "_oo"] === true && !toda;
+    const r = v[s + "_or"] || "";
+    let recan = "";
+    if (r === "nao") recan = "sem sinais de recanalização";
+    else if (r.startsWith("art:")) recan = `com recanalização na ${nomeArt(POR[r.slice(4)])} por circulação colateral`;
+    else if (r) recan = `com recanalização no segmento ${r} por circulação colateral`;
+    const primeiro = segs.length ? a.seg.indexOf(segs[0]) : 0;
+    const antes = desde || toda ? [] : a.seg.slice(0, Math.max(0, primeiro));
+    return { segs, toda, desde, recan, antes, jus: JUSANTE[v[s + "_oj"]] || "" };
+  };
+
+  // Stent: do segmento em que começa até onde termina (pode continuar na artéria seguinte).
+  const stentExt = (v, a) => {
+    const s = a.s, i = v[s + "_si"] || "", f = v[s + "_sf"] || "";
+    if (!i) return "na " + nomeArt(a);
+    const de = i === "origem" ? "a origem" : "o segmento " + i, na = i === "origem" ? "na origem" : "no segmento " + i;
+    if (f.startsWith("art:")) {
+      const [, prox, seg] = f.split(":");
+      return `desde ${de} da ${nomeArt(a)} até o segmento ${seg} da ${nomeArt(POR[prox])}`;
+    }
+    if (!f || f === i || ORDEM.indexOf(f) < ORDEM.indexOf(i)) return `${na} da ${nomeArt(a)}`;
+    if ((i === "origem" || i === "proximal") && f === "distal") return "ao longo de toda a extensão da " + nomeArt(a);
+    return `desde ${de} até o segmento ${f} da ${nomeArt(a)}`;
+  };
+  const stentGrau = (v, s) => {
+    const vps = num(v[s + "_sv"]), pre = num(v[s + "_sp"]), rv = vps != null && pre ? vps / pre : null;
+    if (vps == null) return { txt: "", vps, rv };
+    const txt = vps >= 275 && rv != null && rv >= 3.5 ? "superior a 80%" : vps >= 190 && (rv == null || rv >= 1.5) ? "superior a 50%" : "inferior a 50%";
+    return { txt, vps, rv };
+  };
+  const stentTxt = (v, a) => {
+    const s = a.s, st = v[s + "_ss"] || "pervio", ext = stentExt(v, a), onda = v[s + "_onda"];
+    const fl = onda && !["trifasico", "alta"].includes(onda) ? ", " + FLUXO[onda] : "";
+    if (st === "ocluido") return `Presença de stent ${ext}, ocluído.`;
+    if (st === "estenose") {
+      const g = stentGrau(v, s);
+      const med = v.citar === true && g.vps != null ? ` (velocidade de pico sistólico de ${dec(g.vps)} cm/s${g.rv != null ? ", razão de " + dec(g.rv) : ""})` : "";
+      return `Presença de stent ${ext}, pérvio${fl}, com área de estenose intra-stent${g.txt ? " " + g.txt : ""}${med}.`;
+    }
+    return `Presença de stent ${ext}, que se encontra pérvio${fl}, sem evidências de estenoses hemodinamicamente significativas.`;
+  };
+  const stentConcl = (v, a) => {
+    const s = a.s, st = v[s + "_ss"] || "pervio", ext = stentExt(v, a);
+    if (st === "ocluido") return `Oclusão do stent ${ext}.`;
+    if (st === "estenose") { const g = stentGrau(v, s); return `Estenose intra-stent${g.txt ? " " + g.txt : ""} (stent ${ext}).`; }
+    return `Presença de stent ${ext}, pérvio.`;
+  };
+
+  // Frase de cada artéria com algum achado (as normais entram nas frases agrupadas).
+  const achados = (v, s) => arr(v[s + "_ach"]);
+  const normal = (v, s) => !achados(v, s).length;
+  const fraseArt = (v, a) => {
+    const s = a.s, ach = achados(v, s);
+    if (!ach.length) return "";
+    if (ach.includes("naovis")) return `${cap(nomeArt(a))} não visibilizada.`;
+    const nomeComProx = a.prox ? "segmento proximal da " + nomeArt(a) : nomeArt(a);
+    const out = [], fl = FLUXO[v[s + "_onda"]] || "";
+    const est = ach.includes("estenose"), oc = ach.includes("oclusao");
+    if (oc) {
+      const o = oclusao(v, a);
+      const cauda = [o.recan, o.jus].filter(Boolean).map(x => ", " + x).join("");
+      if (o.antes.length) {
+        let t = `${o.antes.length > 1 ? "Segmentos" : "Segmento"} ${lista(o.antes)} da ${nomeArt(a)} ${o.antes.length > 1 ? "pérvios" : "pérvio"}${fl ? ", " + fl : ""}`;
+        if (est) t += ", apresentando " + estenoseTxt(v, a);
+        out.push(`${t}, sendo identificada oclusão ${deSegs(o.segs)}${cauda}.`);
+      } else {
+        const onde = o.toda ? `ao longo de toda a extensão da ${nomeArt(a)}` : o.segs.length ? `${deSegs(o.segs)} da ${nomeArt(a)}` : `da ${nomeArt(a)}`;
+        out.push(`Oclusão ${onde}${o.desde ? ", desde sua origem" : ""}${cauda}.`);
+        if (est) out.push(cap(estenoseTxt(v, a).replace(/^(áreas? de estenoses?(?: sequenciais)?)/, `$1 da ${nomeArt(a)}`)) + ".");
+      }
+    } else if (est) {
+      const pos = JUSANTE[v[s + "_pos"]];
+      out.push(`${cap(nomeComProx)} ${a.prox ? "pérvio" : "pérvia"}${fl ? ", " + fl : ""}, apresentando ${estenoseTxt(v, a)}${pos ? ", " + pos : ""}.`);
+    }
+    if (ach.includes("stent")) out.push(stentTxt(v, a));
+    if (ach.includes("limitada")) out.push(`${cap(nomeComProx)} de avaliação limitada.`);
+    return out.join(" ");
+  };
+
+  // Artérias normais agrupadas como ele escreve, por fluxo igual.
+  const nomeGrupo = itens => {
+    const temAfp = itens.some(a => a.prox), plain = itens.filter(a => !a.prox).map(a => a.curto);
+    const ti = plain.includes("tibial anterior") && plain.includes("tibial posterior");
+    const nomes = ti ? plain.filter(x => x !== "tibial posterior").map(x => x === "tibial anterior" ? "tibiais" : x) : plain;
+    if (temAfp) {
+      if (!nomes.length) return { t: "Segmento proximal da artéria femoral profunda", pl: false, masc: true };
+      return { t: `Artéria ${lista(nomes.concat("segmento proximal da artéria femoral profunda"))}`, pl: true, masc: true };
+    }
+    if (nomes.length === 1 && !ti) return { t: "Artéria " + nomes[0], pl: false };
+    return { t: "Artérias " + lista(nomes), pl: true };
+  };
+  const grupo = (v, ss) => {
+    const itens = ss.map(s => POR[s]).filter(a => normal(v, a.s));
+    const porFluxo = new Map();
+    for (const a of itens) { const k = v[a.s + "_onda"] || ""; if (!porFluxo.has(k)) porFluxo.set(k, []); porFluxo.get(k).push(a); }
+    return [...porFluxo].map(([k, xs]) => {
+      const g = nomeGrupo(xs), perv = g.masc ? (g.pl ? "pérvios" : "pérvio") : (g.pl ? "pérvias" : "pérvia");
+      return `${g.t} ${perv}${FLUXO[k] ? ", " + FLUXO[k] : ""}, sem estenoses hemodinamicamente significativas.`;
+    }).join("\n");
+  };
+
+  const ATERO = {
+    incipiente: "Placas rasas de ateroma parcialmente calcificadas nas artérias avaliadas",
+    difusa: "Placas de ateroma ecogênicas e parcialmente calcificadas em todas as artérias avaliadas, promovendo irregularidade parietal difusa",
+    acentuada: "Múltiplas placas de ateroma ecogênicas e parcialmente calcificadas em todas as artérias avaliadas, promovendo irregularidade parietal difusa e sombra acústica posterior, por vezes prejudicando a avaliação do leito arterial"
+  };
+  const ateroTxt = v => {
+    const at = v.atero; if (!ATERO[at]) return "";
+    let t = ATERO[at];
+    if (v.sombra === true && at !== "acentuada") t += ", com sombra acústica posterior por vezes prejudicando a avaliação do leito arterial";
+    const pri = arr(v.sombra_art).map(s => POR[s]?.curto).filter(Boolean);
+    if ((v.sombra === true || at === "acentuada") && pri.length) t += `, sobretudo ${pri.length > 1 ? "das artérias " : "da artéria "}${lista(pri)}`;
+    return t + ".";
+  };
+  const ATERO_C = { incipiente: "Ateromatose difusa incipiente.", difusa: "Ateromatose difusa.", acentuada: "Acentuada ateromatose difusa." };
+
+  const conclusao = v => {
+    const linhas = [], lado = v.lado === "esquerda" ? "esquerdo" : "direito";
+    if (ATERO_C[v.atero]) linhas.push(ATERO_C[v.atero]);
+    let alterado = false;
+    for (const a of ART) {
+      const ach = achados(v, a.s);
+      if (ach.includes("naovis")) { linhas.push(`${cap(nomeArt(a))} não visibilizada.`); continue; }
+      if (ach.includes("estenose")) { linhas.push(estenoseConcl(v, a)); alterado = true; }
+      if (ach.includes("oclusao")) {
+        const o = oclusao(v, a);
+        const onde = o.toda ? `de toda a ${nomeArt(a)}` : o.segs.length ? `${deSegs(o.segs)} da ${nomeArt(a)}` : `da ${nomeArt(a)}`;
+        linhas.push(`Oclusão ${onde}${o.desde ? ", desde sua origem" : ""}${o.recan ? ", " + o.recan : ""}.`);
+        alterado = true;
+      }
+      if (ach.includes("stent")) { linhas.push(stentConcl(v, a)); alterado = true; }
+    }
+    if (["monofasico", "tardus", "baixa"].includes(v.afc_onda) && !achados(v, "afc").includes("naovis"))
+      linhas.push("Fluxo monofásico na artéria femoral comum, sugerindo doença hemodinamicamente significativa a montante (eixo aortoilíaco).");
+    if (!alterado) {
+      if (!linhas.length) linhas.push("Exame dentro dos limites da normalidade.");
+      else if (!linhas.some(l => /não visibilizada|aortoilíaco/.test(l)))
+        linhas.push(`Sem estenoses hemodinamicamente significativas ou oclusões no sistema arterial do membro inferior ${lado}.`);
+    }
+    return linhas.join("\n");
+  };
+
+  // ---------- Campos ----------
+  const SEG_OP = a => [{ valor: "origem", rotulo: "Origem" }, ...a.seg.map(x => ({ valor: x, rotulo: cap(x) }))];
+  const GRAU_OP = [{ valor: "", rotulo: "Pelas medidas" }, { valor: "g50a", rotulo: "≈ 50%" }, { valor: "g5069", rotulo: "50–69%" },
+    { valor: "g70", rotulo: "> 70%" }, { valor: "gm50", rotulo: "< 50%" }];
+  const FLUXO_OP = [{ valor: "trifasico", rotulo: "Trifásico" }, { valor: "alta", rotulo: "Alta resistência" }, { valor: "bifasico", rotulo: "Bifásico" },
+    { valor: "monofasico", rotulo: "Monofásico", ajuda: "Monofásico na femoral comum sugere doença aortoilíaca e entra na conclusão." },
+    { valor: "baixa", rotulo: "Baixa resistência" },
+    { valor: "tardus", rotulo: "Tardus-parvus", ajuda: "Subida sistólica lenta e pico baixo e arredondado: obstrução significativa a montante." },
+    { valor: "", rotulo: "Não citar" }];
+  const JUS_OP = [{ valor: "", rotulo: "Não citar" }, { valor: "monofasico", rotulo: "Monofásico" }, { valor: "tardus", rotulo: "Tardus-parvus" },
+    { valor: "baixa", rotulo: "Baixa resistência" }, { valor: "bifasico", rotulo: "Bifásico" }];
+  const camposArt = a => {
+    const s = a.s, tem = x => ({ campo: s + "_ach", igual: x }), seq = { todos: [tem("estenose"), { campo: s + "_seq", igual: true }] };
+    const prox = SEGUINTE[s] ? POR[SEGUINTE[s]] : null;
+    const recanOp = [{ valor: "", rotulo: "Não citar" }, ...a.seg.slice(1).map(x => ({ valor: x, rotulo: "No " + x })),
+      ...(prox ? [{ valor: "art:" + prox.s, rotulo: "Na " + prox.curto }] : []), { valor: "nao", rotulo: "Não recanaliza" }];
+    const fimOp = [{ valor: "", rotulo: "Mesmo segmento" }, ...a.seg.map(x => ({ valor: x, rotulo: cap(x) })),
+      ...(prox ? prox.seg.map(x => ({ valor: `art:${prox.s}:${x}`, rotulo: `${cap(x)} da ${prox.curto}` })) : [])];
+    const est = n => {
+      const q = n === 1 ? tem("estenose") : seq;
+      return [
+        { id: `${s}_l${n}`, rotulo: n === 1 ? "Local da estenose" : "Local da 2ª estenose", tipo: "multi", opcoes: SEG_OP(a), mostrarSe: q },
+        { id: `${s}_v${n}`, rotulo: "VPS na estenose", tipo: "numero", unidade: "cm/s", mostrarSe: q,
+          ajuda: "Maior velocidade dentro do jato, com ângulo de até 60° e o cursor paralelo ao fluxo." },
+        { id: `${s}_p${n}`, rotulo: "VPS pré-estenótica", tipo: "numero", unidade: "cm/s", mostrarSe: q,
+          ajuda: "Segmento normal 2 a 4 cm antes da estenose. Razão de cerca de 2x = aproximadamente 50%; 2 a 4x = 50-69%; 4x ou mais = acima de 70%." },
+        { id: `${s}_g${n}`, rotulo: "Grau", tipo: "select", opcoes: GRAU_OP, padrao: "", mostrarSe: q,
+          ajuda: "Pelas medidas: o grau sai da razão de velocidades. Escolha um grau quando não houver medidas." }];
+    };
+    return [
+      { id: s + "_ach", rotulo: "Achados", tipo: "multi", ajuda: "Nada marcado = artéria pérvia e normal (entra na frase agrupada). Os achados podem existir juntos na mesma artéria.",
+        opcoes: [{ valor: "estenose", rotulo: "Estenose" }, { valor: "oclusao", rotulo: "Oclusão" }, { valor: "stent", rotulo: "Stent" },
+          { valor: "limitada", rotulo: "Avaliação limitada" }, { valor: "naovis", rotulo: "Não visibilizada" }] },
+      { id: s + "_onda", rotulo: "Fluxo", tipo: "select", opcoes: FLUXO_OP, mostrarSe: { nao: tem("naovis") } },
+      ...est(1),
+      { id: s + "_seq", rotulo: "Outra estenose (sequencial)", tipo: "check", mostrarSe: tem("estenose") },
+      ...est(2),
+      { id: s + "_pos", rotulo: "Fluxo após a estenose", tipo: "select", opcoes: JUS_OP, padrao: "", mostrarSe: { todos: [tem("estenose"), { nao: tem("oclusao") }] } },
+      { id: s + "_ol", rotulo: "Segmentos ocluídos", tipo: "multi", opcoes: a.seg.map(x => ({ valor: x, rotulo: cap(x) })), mostrarSe: tem("oclusao"),
+        ajuda: "Todos marcados = oclusão de toda a extensão. Os segmentos antes da oclusão entram como pérvios." },
+      { id: s + "_oo", rotulo: "Desde a origem", tipo: "check", mostrarSe: tem("oclusao") },
+      { id: s + "_or", rotulo: "Recanalização (por colaterais)", tipo: "select", opcoes: recanOp, padrao: "", mostrarSe: tem("oclusao") },
+      { id: s + "_oj", rotulo: "Fluxo a jusante", tipo: "select", opcoes: JUS_OP, padrao: "", mostrarSe: tem("oclusao") },
+      { id: s + "_si", rotulo: "Stent começa", tipo: "select", opcoes: [{ valor: "", rotulo: "Não citar" }, ...SEG_OP(a)], padrao: "", mostrarSe: tem("stent") },
+      { id: s + "_sf", rotulo: "Stent termina", tipo: "select", opcoes: fimOp, padrao: "", mostrarSe: { todos: [tem("stent"), { campo: s + "_si", preenchido: true }] },
+        ...(prox ? { ajuda: `Pode terminar na ${prox.curto}: escolha o segmento dela.` } : {}) },
+      { id: s + "_ss", rotulo: "Stent", tipo: "select", mostrarSe: tem("stent"), opcoes: [{ valor: "pervio", rotulo: "Pérvio" },
+        { valor: "estenose", rotulo: "Estenose intra-stent", ajuda: "Femoral superficial (Baril 2009): VPS ≥ 190 cm/s e razão ≥ 1,5 = acima de 50%; VPS ≥ 275 e razão ≥ 3,5 = acima de 80%." },
+        { valor: "ocluido", rotulo: "Ocluído" }] },
+      { id: s + "_sv", rotulo: "VPS no stent", tipo: "numero", unidade: "cm/s", mostrarSe: { todos: [tem("stent"), { campo: s + "_ss", igual: "estenose" }] } },
+      { id: s + "_sp", rotulo: "VPS antes do stent", tipo: "numero", unidade: "cm/s", mostrarSe: { todos: [tem("stent"), { campo: s + "_ss", igual: "estenose" }] } }
+    ];
+  };
+
+  const fn = f => ({ tipo: "funcao", fn: f });
   (globalThis.tutuCalcs ||= []).push({
-    fraseLinhas: true, id: "doppler-arterial-mmii", titulo: "Doppler arterial de membro inferior — estenoses, oclusões, ateromatose, stent e ITB", aba: "Plantão", grupo: "Vascular", modalidade: "US",
-    palavras: "doppler arterial membro inferior mmii mmi daop doenca arterial obstrutiva periferica estenose oclusao recanalizacao razao velocidades vps pico sistolico trifasico bifasico monofasico tardus parvus ateromatose placa sombra stent intra-stent femoral comum profunda superficial poplitea tibial anterior posterior fibular itb indice tornozelo braquial claudicacao",
-    versao: "Razão de velocidades (Cossman 1989; Ranke 1992), stent da AFS (Baril 2009), ITB (Aboyans 2012)",
-    aviso: "Um membro por vez: escolha o lado e insira; para o outro lado, troque o lado e insira de novo. Os graus por razão de velocidades valem para estenoses focais em artérias nativas; em estenoses sequenciais, oclusões a montante ou baixo débito, a razão pode subestimar o grau. A razão não se aplica a enxertos venosos.",
+    fraseLinhas: true, id: "doppler-arterial-mmii", titulo: "Doppler arterial de membro inferior — estenoses, oclusões, ateromatose e stent", aba: "Plantão", grupo: "Vascular", modalidade: "US",
+    palavras: "doppler arterial membro inferior mmii mmi daop doenca arterial obstrutiva periferica estenose oclusao recanalizacao colateral razao velocidades vps pico sistolico trifasico bifasico monofasico alta resistencia tardus parvus ateromatose placa ateroma sombra stent intra-stent femoral comum profunda superficial poplitea tibial anterior posterior fibular claudicacao",
+    versao: "Texto no padrão dos seus laudos; razão de velocidades (Cossman 1989; Ranke 1992); stent da AFS (Baril 2009)",
     secoes: [
       { id: "g", titulo: "Exame", campos: [
-        { id: "lado", rotulo: "Lado", tipo: "select", opcoes: [{ valor: "direita", rotulo: "Direito" }, { valor: "esquerda", rotulo: "Esquerdo" }] }] },
-      ...SEG.map(([s, n], i) => ({ id: "s_" + s, titulo: n, campos: campos(s, i) })),
-      { id: "itb", titulo: "Índice tornozelo-braquial (opcional)", campos: [
-        { id: "pas_tor", rotulo: "PAS no tornozelo (maior entre tibial posterior e pediosa)", tipo: "numero", unidade: "mmHg" },
-        { id: "pas_br", rotulo: "PAS braquial (maior dos dois braços)", tipo: "numero", unidade: "mmHg" }] }
+        { id: "lado", rotulo: "Lado", tipo: "select", opcoes: [{ valor: "direita", rotulo: "Direito" }, { valor: "esquerda", rotulo: "Esquerdo" }] },
+        { id: "atero", rotulo: "Ateromatose", tipo: "select", padrao: "", opcoes: [{ valor: "", rotulo: "Ausente" },
+          { valor: "incipiente", rotulo: "Incipiente", ajuda: "Placas rasas, parcialmente calcificadas, nas artérias avaliadas." },
+          { valor: "difusa", rotulo: "Difusa", ajuda: "Placas ecogênicas e parcialmente calcificadas em todas as artérias, com irregularidade parietal difusa." },
+          { valor: "acentuada", rotulo: "Acentuada", ajuda: "Múltiplas placas com sombra acústica posterior, por vezes prejudicando a avaliação do leito arterial." }] },
+        { id: "sombra", rotulo: "Sombra acústica das placas prejudica a avaliação", tipo: "check", mostrarSe: { campo: "atero", em: ["incipiente", "difusa"] } },
+        { id: "sombra_art", rotulo: "Onde a sombra mais prejudica", tipo: "multi", opcoes: ART.map(a => ({ valor: a.s, rotulo: cap(a.curto) })),
+          mostrarSe: { algum: [{ campo: "sombra", igual: true }, { campo: "atero", igual: "acentuada" }] } },
+        { id: "edema", rotulo: "Edema do subcutâneo prejudicando o exame", tipo: "check" },
+        { id: "citar", rotulo: "Citar VPS e razão no texto", tipo: "check", ajuda: "Desligado, o texto traz só o fator (\"em cerca de 3x\") e o grau, como nos seus laudos." }] },
+      ...ART.map(a => ({ id: "s_" + a.s, titulo: a.prox ? "Artéria femoral profunda (segmento proximal)" : cap(nomeArt(a)), campos: camposArt(a) }))
     ],
     calculos: [
-      { id: "lado_m", tipo: "regras", regras: [{ quando: { campo: "lado", igual: "esquerda" }, resultado: "esquerdo" }], padrao: "direito" },
-      ...SEG.flatMap(([s, n]) => [
-        { id: s + "_rv", rotulo: "Razão " + nome(n).replace("Artéria ", ""), tipo: "formula", formula: `round(${s}_vps / ${s}_pre, 1)`, entradas: [s + "_vps", s + "_pre"], precisao: 1 },
-        { id: s + "_grau", tipo: "regras", regras: regrasGrau(s), padrao: "estenose de grau não quantificado" },
-        { id: s + "_stg", tipo: "regras", regras: regrasStent(s) }]),
-      { id: "at_max", tipo: "regras", regras: [{ quando: algumAt("acentuada"), resultado: "acentuada" }, { quando: algumAt("difusa"), resultado: "difusa" }, { quando: algumAt("incipiente"), resultado: "incipiente" }] },
-      { id: "itb_v", rotulo: "ITB", tipo: "formula", formula: "round(pas_tor / pas_br, 2)", entradas: ["pas_tor", "pas_br"], precisao: 2 },
-      { id: "itb_cls", tipo: "regras", regras: [
-        { quando: { campo: "itb_v", maior: 1.4 }, resultado: "elevado (> 1,40), sugerindo artérias pouco compressíveis (calcificação); não exclui doença obstrutiva" },
-        { quando: { campo: "itb_v", minimo: 1 }, resultado: "normal" },
-        { quando: { campo: "itb_v", minimo: 0.91 }, resultado: "limítrofe" },
-        { quando: { campo: "itb_v", minimo: 0.7 }, resultado: "reduzido, compatível com doença arterial obstrutiva periférica leve" },
-        { quando: { campo: "itb_v", minimo: 0.4 }, resultado: "reduzido, compatível com doença arterial obstrutiva periférica moderada" },
-        { quando: { campo: "itb_v", preenchido: true }, resultado: "acentuadamente reduzido, compatível com doença arterial obstrutiva periférica grave" }] }
+      { id: "t_edema", ...fn(v => v.edema === true ? "Exame tecnicamente prejudicado por edema difuso do tecido celular subcutâneo do membro inferior, por vezes promovendo sombra acústica posterior e limitando a avaliação do leito vascular." : "") },
+      { id: "t_atero", ...fn(ateroTxt) },
+      { id: "t_gf", ...fn(v => grupo(v, ["afc", "afs", "afp"])) },
+      ...ART.slice(0, 3).map(a => ({ id: "t_" + a.s, ...fn(v => fraseArt(v, a)) })),
+      { id: "t_gp", ...fn(v => grupo(v, ["pop", "ta", "tp", "fib"])) },
+      ...ART.slice(3).map(a => ({ id: "t_" + a.s, ...fn(v => fraseArt(v, a)) })),
+      { id: "t_concl", ...fn(conclusao) }
     ],
-    frases: [
-      ...SEG.flatMap(frasesSeg),
-      { modelo: "Índice tornozelo-braquial de {{itb_v}} (PAS no tornozelo de {{pas_tor}} mmHg e braquial de {{pas_br}} mmHg)." }
-    ],
-    conclusao: [
-      { modelo: "Sem sinais de estenoses hemodinamicamente significativas ou oclusões no sistema arterial do membro inferior {{lado_m}}.", quando: { nao: alterado } },
-      { modelo: "Ateromatose {{at_max}} do sistema arterial do membro inferior {{lado_m}}." },
-      ...SEG.flatMap(conclSeg),
-      { modelo: "Fluxo monofásico na artéria femoral comum {{lado}}, sugerindo doença hemodinamicamente significativa a montante (eixo aortoilíaco).", quando: tardoAFC },
-      { modelo: "Índice tornozelo-braquial {{itb_cls}}." }
-    ],
+    frases: ["t_edema", "t_atero", "t_gf", "t_afc", "t_afs", "t_afp", "t_gp", "t_pop", "t_ta", "t_tp", "t_fib"].map(id => ({ modelo: `{{${id}}}` })),
+    conclusao: [{ modelo: "{{t_concl}}" }],
     resumo: [
-      { titulo: "Grau da estenose em artéria nativa", tabela: { cabecalho: ["Grau", "Razão de velocidades (VPS estenose / pré)", "VPS isolada (se sem razão)"], linhas: [
-        ["< 50%", "< 2", "< 200 cm/s"], ["50–69%", "2 a < 4 (≈ dobra a VPS)", "≥ 200 cm/s"], ["≥ 70%", "≥ 4", "≥ 400 cm/s"],
-        ["Oclusão", "Sem fluxo no segmento; colaterais na entrada e na saída", "—"]] } },
+      { titulo: "Grau da estenose (artéria nativa)", tabela: { cabecalho: ["Razão de VPS (estenose / pré)", "Grau no laudo"], linhas: [
+        ["< 1,8", "Inferior a 50%"], ["≈ 2 (1,8 a 2,1)", "Aproximadamente 50%"], ["2,2 a < 4", "Entre 50-69%"], ["≥ 4", "Superior a 70%"]] } },
       { titulo: "Como medir", itens: [
-        "VPS pré-estenótica: segmento normal 2 a 4 cm antes da estenose. VPS na estenose: o maior valor dentro do jato, logo após o ponto mais estreito.",
-        "Ângulo de insonação ≤ 60°, com o cursor paralelo ao jato; ângulo maior superestima a velocidade.",
-        "Turbilhonamento e espectro alargado logo depois da estenose reforçam que ela é significativa.",
-        "Estenoses sequenciais: meça a razão em cada uma, tomando como pré o segmento normal mais próximo antes de cada estenose." ] },
+        "VPS pré-estenótica: segmento normal 2 a 4 cm antes da estenose. VPS na estenose: o maior valor dentro do jato.",
+        "Ângulo de insonação de até 60°, com o cursor paralelo ao jato; ângulo maior superestima a velocidade.",
+        "Estenoses sequenciais: meça a razão de cada uma em relação ao segmento normal mais próximo antes dela; a razão pode subestimar a segunda.",
+        "Oclusão a montante ou baixo débito também reduzem a razão." ] },
       { titulo: "Morfologia da onda", itens: [
-        "Trifásica: normal em repouso (pico sistólico, refluxo protodiastólico e componente anterógrado tardio).",
-        "Bifásica: perda do componente tardio; pode ser normal em idosos ou após exercício.",
-        "Monofásica: perda do refluxo diastólico; distal a estenose significativa ou oclusão, ou por vasodilatação (hiperemia, infecção).",
-        "Tardus parvus: subida lenta e pico baixo e arredondado; indica obstrução significativa a montante.",
-        "Fluxo monofásico já na femoral comum sugere doença aortoilíaca: comente e considere avaliar o eixo ilíaco." ] },
-      { titulo: "Stent da artéria femoral superficial (Baril 2009)", tabela: { cabecalho: ["Estenose intra-stent", "VPS", "Razão"], linhas: [
-        ["≥ 50%", "≥ 190 cm/s", "≥ 1,5"], ["≥ 80%", "≥ 275 cm/s", "≥ 3,5"]] } },
-      { titulo: "Índice tornozelo-braquial (Aboyans 2012)", tabela: { cabecalho: ["ITB", "Interpretação"], linhas: [
-        ["> 1,40", "Artérias pouco compressíveis (calcificação); não exclui DAOP"], ["1,00–1,40", "Normal"], ["0,91–0,99", "Limítrofe"],
-        ["0,70–0,90", "DAOP leve"], ["0,40–0,69", "DAOP moderada"], ["< 0,40", "DAOP grave"]] } },
-      { titulo: "O que não pode faltar no laudo", itens: [
-        "Para cada estenose: artéria, segmento (terço), grau, e a onda antes e depois.",
-        "Para cada oclusão: onde começa, extensão e onde recanaliza, com a onda após a recanalização.",
-        "Ateromatose (incipiente, difusa ou acentuada) e se a sombra das placas limitou a avaliação de algum segmento.",
-        "Stents: pérvio ou não, e se há estenose intra-stent ou nas bordas." ] }
+        "Trifásica ou de alta resistência: normal em repouso.",
+        "Bifásica: pode ser normal em idosos.",
+        "Monofásica ou de baixa resistência: distal a estenose significativa ou oclusão, ou por vasodilatação (hiperemia, infecção).",
+        "Tardus-parvus: subida lenta e pico baixo e arredondado; obstrução significativa a montante.",
+        "Monofásico já na femoral comum sugere doença aortoilíaca." ] },
+      { titulo: "Estenose intra-stent da femoral superficial (Baril 2009)", tabela: { cabecalho: ["Estenose", "VPS", "Razão"], linhas: [
+        ["> 50%", "≥ 190 cm/s", "≥ 1,5"], ["> 80%", "≥ 275 cm/s", "≥ 3,5"]] } }
     ],
     referencias: [
       "Cossman DV, Ellison JE, Wagner WH, et al. Comparison of contrast arteriography to arterial mapping with color-flow duplex imaging in the lower extremities. J Vasc Surg. 1989;10(5):522-529.",
       "Ranke C, Creutzig A, Alexander K. Duplex scanning of the peripheral arteries: correlation of the peak velocity ratio with angiographic diameter reduction. Ultrasound Med Biol. 1992;18(5):433-440.",
-      "Baril DT, Rhee RY, Kim J, et al. Duplex criteria for determination of in-stent stenosis after angioplasty and stenting of the superficial femoral artery. J Vasc Surg. 2009;49(1):133-139.",
-      "Aboyans V, Criqui MH, Abraham P, et al. Measurement and interpretation of the ankle-brachial index. Circulation. 2012;126(24):2890-2909."
+      "Baril DT, Rhee RY, Kim J, et al. Duplex criteria for determination of in-stent stenosis after angioplasty and stenting of the superficial femoral artery. J Vasc Surg. 2009;49(1):133-139."
     ],
     casos: [
-      { entrada: { lado: "direita" }, contem: "Artéria femoral comum direita pérvia, sem estenoses hemodinamicamente significativas, com fluxo trifásico.",
-        naoContem: "Ateromatose" },
-      { entrada: { lado: "esquerda", afs_st: "estenose", afs_at: "difusa", afs_terco: "no terço médio", afs_vps: 250, afs_pre: 100, afs_pos: "monofásico" },
-        espera: { afs_rv: 2.5, afs_grau: G50, at_max: "difusa", lado_m: "esquerdo" },
-        contem: "Artéria femoral superficial esquerda: estenose hemodinamicamente significativa (50–69%) no terço médio.", naoContem: "Sem sinais de estenoses" },
-      { entrada: { pop_st: "oclusao", pop_oc: "a partir do terço médio", pop_recan: "com recanalização na artéria tibial anterior", pop_ronda: "monofásico com padrão tardus parvus" },
-        contem: "Artéria poplítea direita: oclusão a partir do terço médio, com recanalização na artéria tibial anterior." },
-      { entrada: { afs_st: "stent", afs_stent: "com estenose intra-stent", afs_vps: 300, afs_pre: 80, pas_tor: 80, pas_br: 130 },
-        espera: { afs_stg: S80, itb_v: 0.62 }, contem: "Índice tornozelo-braquial reduzido, compatível com doença arterial obstrutiva periférica moderada." }
+      { entrada: { lado: "direita" },
+        contem: "Artéria femoral comum, femoral superficial e segmento proximal da artéria femoral profunda pérvios, com fluxo trifásico, sem estenoses hemodinamicamente significativas.\nArtérias poplítea, tibiais e fibular pérvias, com fluxo trifásico, sem estenoses hemodinamicamente significativas.\n\nExame dentro dos limites da normalidade." },
+      { entrada: { lado: "esquerda", atero: "difusa", afs_ach: ["estenose"], afs_onda: "alta", afs_l1: ["distal"], afs_v1: 300, afs_p1: 100 },
+        contem: "Artéria femoral superficial pérvia, com fluxo de alta resistência, apresentando área de estenose no segmento distal, determinando aumento da velocidade de pico sistólico em cerca de 3x ao segmento pré-estenótico, inferindo estenose entre 50-69% da luz arterial." },
+      { entrada: { lado: "esquerda", atero: "difusa", afs_ach: ["estenose"], afs_l1: ["distal"], afs_v1: 300, afs_p1: 100 },
+        contem: "Ateromatose difusa.\nEstenose de 50-69% no segmento distal da artéria femoral superficial." },
+      { entrada: { ta_ach: ["oclusao"], ta_ol: ["médio", "distal"], ta_onda: "alta" },
+        contem: "Segmento proximal da artéria tibial anterior pérvio, com fluxo de alta resistência, sendo identificada oclusão dos segmentos médio e distal." },
+      { entrada: { tp_ach: ["oclusao"], tp_ol: ["proximal", "médio", "distal"] }, contem: "Oclusão ao longo de toda a extensão da artéria tibial posterior." },
+      { entrada: { tp_ach: ["oclusao"], tp_ol: ["proximal", "médio", "distal"] }, contem: "Oclusão de toda a artéria tibial posterior." },
+      { entrada: { afs_ach: ["oclusao", "estenose"], afs_ol: ["médio", "distal"], afs_l1: ["proximal"], afs_g1: "g70", afs_or: "art:pop", afs_oj: "tardus" },
+        contem: "Segmento proximal da artéria femoral superficial pérvio, com fluxo trifásico, apresentando área de estenose no segmento proximal, determinando aumento da velocidade de pico sistólico superior a 4x ao segmento pré-estenótico, inferindo estenose superior a 70% da luz arterial, sendo identificada oclusão dos segmentos médio e distal, com recanalização na artéria poplítea por circulação colateral, com fluxo monofásico e de baixa velocidade a jusante, com padrão de onda “tardus-parvus”." },
+      { entrada: { afs_ach: ["stent"], afs_si: "médio", afs_sf: "art:pop:médio" },
+        contem: "Presença de stent desde o segmento médio da artéria femoral superficial até o segmento médio da artéria poplítea, que se encontra pérvio, sem evidências de estenoses hemodinamicamente significativas." },
+      { entrada: { afs_ach: ["stent"], afs_si: "médio", afs_ss: "estenose", afs_sv: 300, afs_sp: 80 }, contem: "Estenose intra-stent superior a 80% (stent no segmento médio da artéria femoral superficial)." },
+      { entrada: { afs_ach: ["estenose"], afs_l1: ["médio"], afs_v1: 250, afs_p1: 100, afs_seq: true, afs_l2: ["distal"], afs_v2: 500, afs_p2: 100 },
+        contem: "Estenoses sequenciais de 50-69% no segmento médio e superior a 70% no segmento distal da artéria femoral superficial." },
+      { entrada: { atero: "acentuada", sombra_art: ["ta", "tp"] },
+        contem: "Múltiplas placas de ateroma ecogênicas e parcialmente calcificadas em todas as artérias avaliadas, promovendo irregularidade parietal difusa e sombra acústica posterior, por vezes prejudicando a avaliação do leito arterial, sobretudo das artérias tibial anterior e tibial posterior." },
+      { entrada: { atero: "incipiente" }, contem: "Ateromatose difusa incipiente.\nSem estenoses hemodinamicamente significativas ou oclusões no sistema arterial do membro inferior direito." },
+      { entrada: { fib_ach: ["naovis"], afc_onda: "monofasico" }, contem: "Artéria fibular não visibilizada.", naoContem: "dentro dos limites" }
     ]
   });
 }
