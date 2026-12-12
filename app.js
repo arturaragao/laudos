@@ -1,4 +1,4 @@
-window.__SITE_VERSION__ = "9afeac5 · 11/12 21:04";
+window.__SITE_VERSION__ = "b203583 · 11/12 21:41";
 /* ============ FORMATAÇÃO ============ */
 const FORMAT = {
   font: "Arial", size: "11pt",
@@ -399,12 +399,22 @@ function renderExams(){
   // 11/12/2026 (Artur): máscaras separadas por exame (TC, USG, RM).
   const modal = ex => { const n = String(ex.name || "") + " " + String(ex.proto || "");
     return /\b(?:tc|angio-?tc|tomografia)\b/i.test(n) ? "TC" : /\b(?:rm|angio-?rm|ressonância|ressonancia)\b/i.test(n) ? "RM" :
-      /\b(?:usg|us|ultrassom|ultrassonografia|doppler)\b/i.test(n) ? "USG" : "Outros"; };
+      /\b(?:usg|us|ultrassom|ultrassonografia|doppler)\b/i.test(n) ? "USG" :
+      /\b(?:rx|radiografia|raio-?x)\b/i.test(n) ? "RX" : "Outros"; };
   const groups = [["Pareceres provisórios", EXAMS.filter(e => e.tipo === "parecer")],
-    ...["TC", "USG", "RM", "Outros"].map(m => [m === "Outros" ? "Outros laudos" : m, laudos.filter(e => modal(e) === m)])];
+    ...["TC", "USG", "RM", "RX", "Outros"].map(m => [m === "Outros" ? "Outros laudos" : m, laudos.filter(e => modal(e) === m)])];
+  // 12/12/2026 (Artur): títulos retráteis, fechados por padrão; só aparecem grupos que têm máscara.
+  let abertos = {}; try { abertos = JSON.parse(localStorage.getItem("tutu.gruposMascara") || "{}") || {}; } catch (_) {}
   for (const [label, list] of groups){
     if (!list.length) continue;
-    const h = document.createElement("div"); h.className = "exam-group"; h.textContent = label; wrap.append(h);
+    const box = document.createElement("div"); box.className = "exam-bloco" + (abertos[label] ? "" : " fechado");
+    const h = document.createElement("button"); h.type = "button"; h.className = "exam-group";
+    h.setAttribute("aria-expanded", String(!!abertos[label]));
+    h.innerHTML = `<span class="exam-seta" aria-hidden="true">▸</span><span></span><span class="exam-n"></span>`;
+    h.children[1].textContent = label; h.children[2].textContent = list.length;
+    h.onclick = () => { const f = box.classList.toggle("fechado"); h.setAttribute("aria-expanded", String(!f));
+      abertos[label] = !f; try { localStorage.setItem("tutu.gruposMascara", JSON.stringify(abertos)); } catch (_) {} };
+    box.append(h); wrap.append(box);
     for (const ex of list){
       const b = document.createElement("button");
       b.className = "exam"; b.type = "button";
@@ -417,7 +427,7 @@ function renderExams(){
       b.onclick = () => { selectExam(ex.id, false); if ($("examCol").classList.contains("peek")) hidePeekNow(); };
       b.ondblclick = () => { hidePeekNow(); openModal("mascModal"); renderMascList(); loadMask(ex.id); $("mNome").focus(); };
       b.title = "Clique para laudar · dois cliques para editar a máscara";
-      wrap.append(b);
+      box.append(b);
     }
   }
 
@@ -4857,8 +4867,10 @@ window.tutuSite.appReady = true;
   const left = ui.left = el("aside", { id: "v2Left", "aria-label": "Máscaras e histórico" });
   const leftToggle = button("≡", () => ui.toggleLeft(), { id: "leftToggle", "aria-label": "Fixar ou recolher máscaras", "aria-expanded": "true", title: "Máscaras · Ctrl E" });
   const leftBody = el("div", { id: "leftBody" });
-  left.append(leftToggle, leftBody);
-  leftBody.append(el("input", { id: "maskSearch", type: "search", placeholder: "Buscar máscara…", "aria-label": "Buscar máscara" }));
+  // 12/12/2026 (Artur): a busca de máscara fica ao lado do botão (não abaixo), e o botão não se mexe quando a aba abre.
+  const leftHead = el("div", { class: "v2-left-head" });
+  leftHead.append(leftToggle, el("input", { id: "maskSearch", type: "search", placeholder: "Buscar máscara…", "aria-label": "Buscar máscara" }));
+  left.append(leftHead, leftBody);
   move("exams", leftBody);
   leftBody.append(button("Máscaras LeoRad", () => ui.openMascarasLeoRad(), { id: "mascarasLeoradOpen" }));
   leftBody.append(el("h2", {}, "Hoje / Histórico")); move("histBtn", leftBody);
@@ -5255,6 +5267,8 @@ window.tutuSite.appReady = true;
   let leftPinned = store.get("v2LeftMini") !== "1" && !mobile.matches;
   let leftPeekTimer = null;
   const showLeft = open => {
+    const antes = leftToggle.getBoundingClientRect();
+    left.style.top = left.style.left = "";
     if (leftPinned) {
       app.classList.toggle("left-mini", !open);
       app.classList.remove("left-peek");
@@ -5265,6 +5279,12 @@ window.tutuSite.appReady = true;
     leftToggle.setAttribute("aria-expanded", String(open));
     leftToggle.setAttribute("aria-pressed", String(leftPinned));
     leftToggle.title = leftPinned ? "Desafixar máscaras · Ctrl+E" : "Fixar máscaras · Ctrl+E";
+    // A gaveta flutuante abre para o lado, com o botão parado no mesmo lugar.
+    if (app.classList.contains("left-peek") && antes.width && !mobile.matches && !narrow.matches) {
+      const depois = leftToggle.getBoundingClientRect(), cs = getComputedStyle(left);
+      left.style.top = (parseFloat(cs.top) + antes.top - depois.top) + "px";
+      left.style.left = (parseFloat(cs.left) + antes.left - depois.left) + "px";
+    }
   };
   const setLeftPinned = pinned => {
     clearTimeout(leftPeekTimer);
@@ -5323,7 +5343,7 @@ window.tutuSite.appReady = true;
       top.prepend(leftToggle); top.append(rightToggle);
       leftPinned = rightPinned = false;
     } else {
-      left.prepend(leftToggle); right.prepend(rightToggle);
+      leftHead.prepend(leftToggle); right.prepend(rightToggle);
       leftPinned = store.get("v2LeftMini") !== "1";
       rightPinned = store.get("v2RightMini") !== "1";
     }
@@ -5332,7 +5352,13 @@ window.tutuSite.appReady = true;
   mobile.addEventListener("change", placeDrawers);
   narrow.addEventListener("change", placeDrawers);
   placeDrawers();
-  $("maskSearch").oninput = () => { document.querySelectorAll("#exams .exam").forEach(b => b.hidden = !TutuV2Core.score($("maskSearch").value, b.textContent)); };
+  $("maskSearch").oninput = () => {
+    const q = $("maskSearch").value.trim();
+    document.querySelectorAll("#exams .exam").forEach(b => b.hidden = !TutuV2Core.score($("maskSearch").value, b.textContent));
+    // Com busca, os grupos abrem sozinhos e somem os que não têm resultado.
+    $("exams").classList.toggle("buscando", !!q);
+    document.querySelectorAll("#exams .exam-bloco").forEach(g => g.hidden = !!q && !g.querySelector(".exam:not([hidden])"));
+  };
   const render = renderExams;
   renderExams = () => { render(); $("maskSearch").oninput(); };
   // Os atalhos antigos de foco/plantão passam a usar as disposições da casca.
@@ -5659,8 +5685,16 @@ window.tutuSite.appReady = true;
     hud: { label: "Janelinha sobre o PACS", run: () => ui.openHUD() }
   };
   // Objeto único editável: rodapé e execução usam exatamente a mesma configuração.
-  ui.shortcuts = { F1: "ditar", F2: "proximo", F3: "normal", F4: "copiar", F6: "conversar", F7: "conferir", F8: "sugestoes", "Shift+F8": "classificar", F9: "desfazer", "Ctrl+Shift+L": "compacto" };
-  try { const saved = JSON.parse(store.get("v2Shortcuts") || "null"); if (saved && Object.values(saved).every(a => ui.actions[a])) Object.assign(ui.shortcuts, saved); } catch (_) {}
+  // 12/12/2026 (Artur): saem Conferir e Sugestões (a conferência é automática); entram atalhos úteis sem botão na tela.
+  ui.actions.duvidas = { label: "Obrigatórios", run: () => ui.irDuvidas?.() };
+  ui.actions.novaAba = { label: "Nova aba", run: () => ui.newTab() };
+  ui.actions.foco = { label: "Modo foco", run: () => typeof setFoco === "function" && setFoco(!document.body.classList.contains("foco")) };
+  ui.actions.mascaras = { label: "Máscaras", run: () => ui.toggleLeft?.() };
+  ui.shortcuts = { F1: "ditar", F2: "proximo", F3: "normal", F4: "duvidas", F6: "conversar", F7: "novaAba", F8: "foco", F9: "desfazer", "Ctrl+Shift+L": "compacto" };
+  try {
+    const saved = JSON.parse(store.get("v2Shortcuts") || "null") || {};
+    for (const [k, a] of Object.entries(saved)) if (k in ui.shortcuts && ui.actions[a] && !["conferir", "sugestoes", "copiar"].includes(a)) ui.shortcuts[k] = a;
+  } catch (_) {}
   const foot = $("v2Footer");
   ui.renderShortcuts = () => {
     const shortcuts = ui.el("div", { class: "v2-shortcuts" });
@@ -5819,8 +5853,8 @@ window.tutuSite.appReady = true;
     const k = e.key.toLowerCase();
     let action = null;
     if (e.altKey && !e.ctrlKey && !e.shiftKey && k === "a" && !ui.isMobile()) action = () => ui.openAudio?.();
-    else if (e.altKey && !e.ctrlKey && !e.shiftKey && k === "c") action = () => ui.actions.conversar.run();
-    else if (e.ctrlKey && !e.altKey && k === "k") action = () => ui.openPalette();
+    else if (e.altKey && !e.ctrlKey && !e.shiftKey && (k === "c" || e.code === "KeyC")) action = () => window.leoradEstruturados?.open();
+    else if (e.ctrlKey && !e.altKey && !e.shiftKey && (k === "k" || k === "p")) action = () => ui.openPalette();
     else if (e.ctrlKey && e.shiftKey && !e.altKey && k === "j") action = () => ui.openHUD();
     else if (!pal.hidden && ["escape", "enter", "tab", "arrowdown", "arrowup"].includes(k) && !(k === "tab" && (e.ctrlKey || e.altKey))) action = () => {
       if (k === "escape") close(); else if (k === "enter" || k === "tab") execute(selected);
@@ -10857,8 +10891,8 @@ Ln: texto novo | +Ln: inserir após n | -Ln (apagar)
   body.append(histEl, chipsRow, inputWrap, msg, lembrei);
   box.append(cab, body);
   document.body.append(box);
-  const abrirBtn = button("Conversar", () => abrir(box.hidden), { id: "conversaAbrir", title: "Conversar com a IA · F6 ou Alt+C" });
-  ui.actionIcon(abrirBtn, "Conversar com a IA · F6 ou Alt+C", "M12 7a3 3 0 1 1-6 0 3 3 0 0 1 6 0ZM3 21v-3a6 6 0 0 1 12 0v3M16 5a5 5 0 0 1 0 8M19 2a9 9 0 0 1 0 14");
+  const abrirBtn = button("Conversar", () => abrir(box.hidden), { id: "conversaAbrir", title: "Conversar com a IA · F6" });
+  ui.actionIcon(abrirBtn, "Conversar com a IA · F6", "M12 7a3 3 0 1 1-6 0 3 3 0 0 1 6 0ZM3 21v-3a6 6 0 0 1 12 0v3M16 5a5 5 0 0 1 0 8M19 2a9 9 0 0 1 0 14");
   const copiar = document.getElementById("copiar");
   if (copiar && copiar.parentNode === ui.footerActions) copiar.after(abrirBtn); else ui.footerActions.append(abrirBtn);
   /* Áudio (celular): depois de abrir um laudo pronto, o botão fecha o Áudio e abre a conversa sobre a folha. */
@@ -13809,7 +13843,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (typeof window === "undefined") return;
   window.leoradEstruturados = api;
-  let condutaEl, tabsEl, resumoEl, avisoEl, formColEl, actionsEl, abasEl, abaAtual = "Todas";
+  let actions, previewEditado = false, condutaEl, tabsEl, resumoEl, avisoEl, formColEl, actionsEl, abasEl, abaAtual = "Todas";
   const arvoreAberta = new Set();
   let dialog, titleEl, backBtn, outputEl, searchWrap, search, listing, workspace, form, preview, status, insert, copy, closeBtn, current, state, result, request = 0, savedRange, closeOnInsert = false;
   const node = (tag, text = "") => { const el = document.createElement(tag); el.textContent = text; return el; };
@@ -13921,9 +13955,10 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
       row.hidden = ![...row.querySelectorAll("[data-field]")].some(w => !w.hidden);
     });
     form.querySelectorAll("[data-section]").forEach(box => {
-      box.hidden = ![...box.querySelectorAll("[data-field]")].some(w => !w.hidden);
+      box.hidden = ![...box.querySelectorAll("[data-field]")].some(w => !w.hidden && !w.classList.contains("leorad-conduta-oculta"));
     });
     const fullReport = (current.frases || []).some(t => (t.modelo || "").includes("{{centro}}"));
+    previewEditado = false;
     preview.innerHTML = fullReport ? resultHtml() : resultHtml(result.frases) + (result.conclusao ?
       (result.frases ? "<p><br></p>" : "") + resultHtml("<b><u>Conclusão</u></b>") + resultHtml(result.conclusao) : "");
     if (condutaEl) {
@@ -13995,7 +14030,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
           box.append(button("− Remover", () => { data[f.id].splice(i, 1); draw(); refresh(); }, "leorad-btn-sec leorad-btn-sm"));
         });
       }
-      w.append(button("+ Adicionar", () => { data[f.id].push(defaults(f.campos || [])); draw(); refresh(); }, "leorad-btn-sec leorad-btn-sm"));
+      w.append(button("+ Adicionar", () => { data[f.id].push(defaults(f.campos || [])); draw(); refresh(); }, "leorad-btn-sec leorad-btn-sm leorad-add-rep"));
       draw();
       return w;
     }
@@ -14131,8 +14166,11 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     if (!form) return [];
     const seenGroups = new Set();
     const out = [];
-    for (const field of form.querySelectorAll("[data-field]")) {
-      if (field.hidden || field.closest("[hidden]")) continue;
+    // 12/12/2026 (Artur): a seta para baixo passa também pelo "+ Adicionar" antes de chegar ao Inserir no laudo.
+    for (const field of form.querySelectorAll("[data-field], .leorad-add-rep")) {
+      if (field.hidden || field.closest("[hidden]") || field.closest(".leorad-conduta-oculta")) continue;
+      if (field.classList.contains("leorad-add-rep")) { out.push(field); continue; }
+      if (field._field?.tipo === "grupo-repetivel") continue;
       const chips = field.querySelector(".leorad-chips");
       if (chips && !seenGroups.has(chips)) {
         seenGroups.add(chips);
@@ -14205,11 +14243,23 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
         moveFocusInForm(tgt, e.key === "ArrowRight" ? 1 : -1);
         return;
       }
+      // 12/12/2026 (Artur): no campo de número, ↑/↓ somam ou tiram 1 (Tab ou Enter passam para a próxima célula).
+      if (tgt.type === "number" && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+        e.preventDefault(); e.stopPropagation();
+        const v = parseFloat(String(tgt.value).replace(",", ".")) || 0;
+        const nv = Math.max(0, Math.round((v + (e.key === "ArrowUp" ? 1 : -1)) * 100) / 100);
+        tgt.value = String(nv); tgt.dispatchEvent(new Event("input", { bubbles: true }));
+        return;
+      }
       if (e.key === "Enter" || e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault(); e.stopPropagation();
         moveFocusInForm(tgt, e.key === "ArrowUp" ? -1 : 1);
         return;
       }
+    }
+    if (tgt?.classList?.contains("leorad-add-rep") && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+      e.preventDefault(); e.stopPropagation();
+      moveFocusInForm(tgt, e.key === "ArrowUp" ? -1 : 1);
     }
   }
   function init() {
@@ -14259,12 +14309,71 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     resumoEl = node("div"); resumoEl.className = "leorad-resumo"; resumoEl.hidden = true;
     preview = node("div"); preview.id = "leoradPreview"; preview.setAttribute("aria-live", "polite");
     status = node("p"); status.className = "leorad-status"; status.setAttribute("role", "status");
-    insert = button("Inserir no laudo", () => {
+    // 12/12/2026 (Artur): a prévia é editável; o que ele escrever nela é o que entra no laudo.
+    preview.contentEditable = "true"; preview.spellcheck = true;
+    preview.title = "Pode escrever aqui: o texto editado da prévia é o que entra no laudo";
+    preview.addEventListener("input", () => { previewEditado = true; });
+    const usarPrevia = () => {
+      if (!previewEditado) return;
+      const esc = t => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      const bruto = typeof preview.innerText === "string" ? preview.innerText : [...preview.children].map(b => b.textContent).join("\n");
+      const linhas = bruto.replace(/\u00a0/g, " ").split("\n").map(l => l.trimEnd());
+      const i = linhas.findIndex(l => /^conclus[aã]o:?$/i.test(l.trim()));
+      const frases = esc((i < 0 ? linhas : linhas.slice(0, i)).filter(l => l.trim()).join("\n"));
+      const conclusao = i < 0 ? "" : esc(linhas.slice(i + 1).filter(l => l.trim()).join("\n"));
+      result = { ...result, frases, conclusao, text: [frases, conclusao && "<b><u>Conclusão</u></b>\n" + conclusao].filter(Boolean).join("\n\n") };
+    };
+    // 12/12/2026 (Artur): menu acima de "Inserir no laudo" com as máscaras em ordem de probabilidade (mouse por cima ou Enter).
+    const opcoesInserir = () => window.tutuV2?.opcoesInserir?.(current) || [];
+    let menuIns = null, menuOps = [], menuIdx = 0, menuT = null;
+    const fecharMenuIns = () => { clearTimeout(menuT); menuIns?.remove(); menuIns = null; insert.setAttribute("aria-expanded", "false"); };
+    const marcarMenuIns = () => menuIns?.querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-selected", String(i === menuIdx)));
+    const abrirMenuIns = () => {
+      if (insert.disabled) return false;
+      menuOps = opcoesInserir();
+      if (!menuOps.length) return false;
+      clearTimeout(menuT); menuIns?.remove(); menuIdx = 0;
+      menuIns = node("div"); menuIns.className = "leorad-ins-menu"; menuIns.setAttribute("role", "listbox");
+      menuIns.append(node("div", "Inserir em qual máscara? · ↑ ↓ e Enter"));
+      menuOps.forEach((op, i) => {
+        const b = button(op.nome + (op.atual ? " (aberto)" : ""), () => { fecharMenuIns(); inserirNa(op); });
+        b.setAttribute("role", "option"); b.tabIndex = -1;
+        b.addEventListener("mouseenter", () => { menuIdx = i; marcarMenuIns(); });
+        menuIns.append(b);
+      });
+      menuIns.addEventListener("mouseenter", () => clearTimeout(menuT));
+      menuIns.addEventListener("mouseleave", () => { menuT = setTimeout(fecharMenuIns, 250); });
+      menuIns.addEventListener("mousedown", e => e.preventDefault());
+      actions.append(menuIns); marcarMenuIns(); insert.setAttribute("aria-expanded", "true");
+      return true;
+    };
+    const inserirNa = op => doInsert(op);
+    insert = button("Inserir no laudo", () => { fecharMenuIns(); doInsert(opcoesInserir()[0]); }, "leorad-btn-pri");
+    insert.title = "Inserir no laudo · Ctrl+Enter (Enter mostra as máscaras para escolher)";
+    insert.setAttribute("aria-haspopup", "listbox");
+    insert.addEventListener("mouseenter", () => { if (!menuIns) abrirMenuIns(); else clearTimeout(menuT); });
+    insert.addEventListener("mouseleave", () => { menuT = setTimeout(fecharMenuIns, 250); });
+    insert.addEventListener("blur", () => { menuT = setTimeout(fecharMenuIns, 250); });
+    insert.addEventListener("keydown", e => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault(); e.stopPropagation();
+        if (!menuIns) { if (!abrirMenuIns()) doInsert(); return; }
+        const op = menuOps[menuIdx]; fecharMenuIns(); doInsert(op);
+      } else if (menuIns && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+        e.preventDefault(); e.stopPropagation();
+        menuIdx = (menuIdx + (e.key === "ArrowDown" ? 1 : -1) + menuOps.length) % menuOps.length; marcarMenuIns();
+      } else if (menuIns && e.key === "Escape") {
+        e.preventDefault(); e.stopPropagation(); fecharMenuIns();
+      }
+    });
+    function doInsert(op) {
       if (!result || insert.disabled) return;
       try {
+        usarPrevia();
         // 11/12/2026 (Artur): exame aberto incompatível com a ferramenta (ex.: TI-RADS com TC de abdome aberta) → salva o
-        // exame aberto e abre o exame certo antes de inserir. Nada é apagado.
-        const troca = window.tutuV2?.exameParaFicha?.(current);
+        // exame aberto e abre o exame certo antes de inserir. Nada é apagado. 12/12: ou a máscara que ele escolheu no menu.
+        const troca = window.tutuV2?.exameParaFicha?.(current, op?.ex);
         if (troca?.trocou) savedRange = null;
         const inSections = insertInSections();
         if (!inSections) {
@@ -14290,7 +14399,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
         closeDialog();
         if (troca?.trocou && typeof setStatus === "function") setStatus(`Abri ${troca.nome}${troca.novaAba ? " em nova aba (o exame anterior ficou salvo)" : ""} e inseri a ferramenta.`);
       } catch (_) { status.textContent = "Não foi possível inserir no laudo."; }
-    }, "leorad-btn-pri");
+    }
     copy = button("Copiar", async () => {
       try {
         if (!await copyToClipboard(preview.innerText, preview.innerHTML)) throw Error("Falha ao copiar");
@@ -14298,7 +14407,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
       } catch (_) { status.textContent = "Não foi possível copiar. Selecione a prévia e copie."; }
     }, "leorad-btn-sec");
     insert.disabled = copy.disabled = true;
-    const actions = node("div"); actions.className = "leorad-actions"; actions.append(insert, copy);
+    actions = node("div"); actions.className = "leorad-actions"; actions.append(insert, copy);
     actionsEl = actions;
     condutaEl = node("p"); condutaEl.className = "leorad-conduta"; condutaEl.hidden = true;
     condutaEl.title = "Dois cliques para incluir a conduta no laudo";
@@ -14349,7 +14458,9 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
         e.preventDefault(); e.stopPropagation(); if (insert && !insert.disabled) insert.click(); return;
       }
       if (e.key !== "Escape" || !dialog.open) return;
-      e.preventDefault(); e.stopPropagation(); closeDialog();
+      e.preventDefault(); e.stopPropagation();
+      if (menuIns) { fecharMenuIns(); insert.focus(); return; }
+      closeDialog();
     }, true);
     (window.tutuV2?.bindBackdropClose || window.bindBackdropClose)?.(dialog, () => {
       if (!dialog.classList.contains("leorad-inline-dock")) closeDialog();
@@ -14405,7 +14516,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     }
     renderResumo(ficha);
     for (const section of ficha.secoes || []) {
-      const box = node("fieldset"); box.className = "leorad-sec";
+      const box = node("fieldset"); box.className = "leorad-sec"; box.dataset.section = section.id || "";
       box.append(node("legend", section.titulo || "")); form.append(box);
       renderFields(section.campos || [], state, box, () => active(allFields, state));
     }
@@ -15517,13 +15628,13 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
   const label = ui.el("span", { class: "v2-duvida-lbl", "aria-live": "polite" });
   const motivoEl = ui.el("span", { class: "v2-duvida-motivo" });
   pill.append(
-    ui.button("‹", () => navegar(-1), { "aria-label": "Dúvida anterior", title: "Dúvida anterior (←)" }),
+    ui.button("‹", () => navegar(-1), { "aria-label": "Dúvida anterior", title: "Anterior · ←" }),
     label,
     motivoEl,
-    ui.button("›", () => navegar(1), { "aria-label": "Próxima dúvida", title: "Próxima dúvida (→)" }),
-    ui.button("✓", () => confirmar(ativa || listar()[0]), { "aria-label": "Confirmar dúvida", title: "Confirmar e ir para a próxima (Enter)" }),
-    ui.button("✎", () => entrarEdicao(ativa || listar()[0]), { "aria-label": "Editar dúvida", title: "Editar trecho (↓)" }),
-    ui.button("✕", () => apagar(ativa || listar()[0]), { "aria-label": "Apagar dúvida", title: "Apagar dúvida (Delete)" })
+    ui.button("›", () => navegar(1), { "aria-label": "Próxima dúvida", title: "Próxima · →" }),
+    ui.button("✓", () => confirmar(ativa || listar()[0]), { "aria-label": "Confirmar dúvida", title: "Confirmar e ir para a próxima · Enter" }),
+    ui.button("✎", () => entrarEdicao(ativa || listar()[0]), { "aria-label": "Editar dúvida", title: "Editar trecho · ↓ (F4 começa)" }),
+    ui.button("✕", () => apagar(ativa || listar()[0]), { "aria-label": "Apagar dúvida", title: "Apagar · Delete" })
   );
   pill.addEventListener("mousedown", e => e.preventDefault());
   fmtBar.append(obrigPill, pill);
@@ -15532,18 +15643,28 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     if (ativa && !ativa.isConnected) ativa = null;
     if (editando && !editando.isConnected) editando = null;
     const nObrig = atualizarObrigatorios();
-    obrigPill.hidden = !nObrig;
-    if (nObrig) obrigPill.textContent = `⚠ ${nObrig} [<>] ${nObrig === 1 ? "obrigatório" : "obrigatórios"}`;
+    // 12/12/2026 (Artur): uma pílula só (a vermelha de [<>] saiu); "Obrigatório" quando a dúvida é campo obrigatório.
+    obrigPill.hidden = true;
     const lista = listar();
-    pill.hidden = !lista.length;
-    if (!lista.length) return;
+    const soObrig = !lista.length && nObrig > 0;
+    pill.hidden = !lista.length && !soObrig;
+    pill.classList.toggle("v2-so-obrig", soObrig);
+    if (pill.hidden) return;
+    const dica = "F4 começa a edição · ← → navegar · Enter confirma · ↓ edita · Delete apaga · Esc sai";
+    if (soObrig) {
+      label.textContent = "Obrigatório";
+      motivoEl.textContent = `${nObrig} ${nObrig === 1 ? "campo" : "campos"}`; motivoEl.hidden = false;
+      pill.title = `${nObrig} ${nObrig === 1 ? "campo obrigatório" : "campos obrigatórios"} [<>] sem preencher · F4 começa a edição`;
+      return;
+    }
     let i = ativa ? lista.indexOf(ativa) : -1;
     if (i < 0) i = 0;
     const atual = ativa || lista[i];
-    label.textContent = `Dúvida ${i + 1}/${lista.length}`;
+    const obrig = ehObrigNaoPreenchido(atual);
+    label.textContent = `${obrig ? "Obrigatório" : "Dúvida"} ${i + 1}/${lista.length}`;
     const m = atual?.dataset?.duvida || "";
     motivoEl.textContent = m;
-    pill.title = (m ? m + " · " : "") + "F4 entra nas dúvidas · ← → navega · Enter aceita · ↓ edita · Delete apaga · Esc sai";
+    pill.title = (m ? m + "\n" : "") + dica;
     motivoEl.hidden = !m;
   }
 
@@ -15557,13 +15678,17 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     return !!(p && !p.hidden);
   };
 
+  // 12/12/2026 (Artur): F4 começa a edição das dúvidas e dos [<>] obrigatórios.
+  function irDuvidas() {
+    const lista = listar();
+    if (lista.length) { selecionar(ativa && ativa.isConnected ? ativa : lista[0], { editar: false, focar: true }); return true; }
+    return atualizarObrigatorios() ? irParaProximoObrigatorio() : false;
+  }
+  ui.irDuvidas = irDuvidas;
   // 11/12/2026 (Artur): F4 entra nas dúvidas pelo teclado; conferência das dúvidas automática ao editar (sem tokens).
   document.addEventListener("keydown", e => {
     if (e.key !== "F4" || e.ctrlKey || e.metaKey || e.altKey) return;
-    const lista = listar();
-    if (!lista.length) return;
-    e.preventDefault(); e.stopPropagation();
-    selecionar(ativa && ativa.isConnected ? ativa : lista[0], { editar: false, focar: true });
+    if (irDuvidas()) { e.preventDefault(); e.stopPropagation(); }
   }, true);
   let autoDuvT = null;
   sheet.addEventListener("input", () => {
@@ -29611,165 +29736,6 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
   ]
 });
 
-/* Calculadora própria: PSMA-RADS 2.0 (PET com PSMA no câncer de próstata). Conteúdo escrito a partir da publicação primária. */
-(globalThis.tutuCalcs ||= []).push({
-  id: "psmarads", titulo: "PSMA-RADS 2.0 — PET/TC com PSMA", aba: "Calculadoras", grupo: "Medicina nuclear", modalidade: "PET/TC",
-  palavras: "psma rads psmarads pet pet-ct pet/tc prostata cancer recidiva bioquimica estadiamento linfonodo osso metastase ga-68 dcfpyl 1007 captacao",
-  versao: "Werner RA et al., Eur Urol 2023 (PSMA-RADS 2.0)",
-  aviso: "Classifique aqui a lesão de maior categoria: ela define o escore geral (ORS). Lesões adicionais entram no grupo abaixo com a categoria escolhida direto. Intensidade: baixa ≈ pool sanguíneo; intensa = acima da parótida.",
-  secoes: [
-    { id: "l", titulo: "Lesão de maior categoria", campos: [
-      { id: "desc", rotulo: "Lesão e localização", tipo: "texto", ajuda: "Texto que abre a frase do laudo, ex.: Linfonodo ilíaco externo direito; Lesão óssea no corpo vertebral de L3." },
-      { id: "tam", rotulo: "Tamanho", tipo: "numero", unidade: "mm", ajuda: "Linfonodo: menor eixo. Demais lesões: maior eixo." },
-      { id: "suv", rotulo: "SUVmáx", tipo: "numero", precisao: 1 },
-      { id: "benigno", rotulo: "Benigno definitivo (biópsia ou aspecto patognomônico na TC/RM)", tipo: "check",
-        ajuda: "Ex.: hemangioma típico, fratura consolidada, gânglio simpático com aspecto típico. Vale categoria 1 com ou sem captação." },
-      { id: "tratada", rotulo: "Metástase já tratada (com ou sem captação residual)", tipo: "check",
-        ajuda: "Categoria 5T, nova na versão 2.0: lesão conhecida após tratamento local ou sistêmico, inclusive com resposta completa e só remanescente inespecífico." },
-      { id: "capt", rotulo: "Captação", tipo: "select", opcoes: [
-        { valor: "", rotulo: "—" },
-        { valor: "sem captação significativa do radiofármaco", rotulo: "Ausente (≤ fundo)" },
-        { valor: "com captação discreta do radiofármaco", rotulo: "Baixa / equívoca", ajuda: "Focal, acima do fundo, mas não intensa (em geral próxima do pool sanguíneo ou do fígado)." },
-        { valor: "com captação intensa do radiofármaco", rotulo: "Intensa (> parótida)", ajuda: "Maior que a da parótida (escore miPSMA 3)." }] },
-      { id: "sitio", rotulo: "Sítio", tipo: "select", mostrarSe: { campo: "capt", diferente: "sem captação significativa do radiofármaco" }, opcoes: [
-        { valor: "", rotulo: "—" },
-        { valor: "tipico", rotulo: "Típico de câncer de próstata", ajuda: "Próstata ou leito, linfonodos pélvicos e retroperitoneais, osso." },
-        { valor: "atipico", rotulo: "Atípico", ajuda: "Sítio incomum exceto na doença avançada (ex.: lesão hepática, nódulo pulmonar isolado, linfonodo axilar) ou estrutura que capta PSMA fisiologicamente." }] },
-      { id: "tecido", rotulo: "Tecido", tipo: "select", mostrarSe: { campo: "capt", igual: "com captação discreta do radiofármaco" }, opcoes: [
-        { valor: "", rotulo: "—" }, { valor: "partes moles", rotulo: "Partes moles / linfonodo" }, { valor: "osso", rotulo: "Osso" }] },
-      { id: "anat", rotulo: "Achado na TC/RM", tipo: "select", mostrarSe: { campo: "capt", diferente: "sem captação significativa do radiofármaco" }, opcoes: [
-        { valor: "", rotulo: "—" },
-        { valor: "definitivo", rotulo: "Lesão correspondente", ajuda: "Achado anatômico que sustenta malignidade: linfonodo aumentado ou arredondado, lesão óssea esclerótica ou lítica típica, nódulo na próstata ou no leito." },
-        { valor: "ausente", rotulo: "Ausente / inespecífico" },
-        { valor: "atipico", rotulo: "Atípico para câncer", ajuda: "Aspecto que sugere outra causa: alteração degenerativa, fratura, ilhota óssea." }] },
-      { id: "invest", rotulo: "Lesão na TC que exige investigação", tipo: "check", mostrarSe: { campo: "capt", igual: "sem captação significativa do radiofármaco" },
-        ajuda: "Categoria 3D: qualquer lesão anatômica sem captação que mereça investigação (ex.: nódulo pulmonar, massa renal, lesão lítica fria)." },
-      { id: "muitas", rotulo: "Mais de cinco lesões malignas (permite subir 3A/3B/3D para 4)", tipo: "check",
-        ajuda: "Na doença extensa, achados equívocos podem ser lidos como categoria 4, a critério do radiologista." },
-      { id: "conduta", rotulo: "Incluir recomendação de conduta", tipo: "check" }
-    ] },
-    { id: "outras", titulo: "Outras lesões", campos: [
-      { id: "lesoes", rotulo: "Lesões adicionais", tipo: "grupo-repetivel", campos: [
-        { id: "desc2", rotulo: "Lesão e localização", tipo: "texto" },
-        { id: "tam2", rotulo: "Tamanho", tipo: "numero", unidade: "mm" },
-        { id: "suv2", rotulo: "SUVmáx", tipo: "numero", precisao: 1 },
-        { id: "cat2", rotulo: "PSMA-RADS", tipo: "select", opcoes: [
-          { valor: "", rotulo: "—" },
-          { valor: "1", rotulo: "1", ajuda: "Benigno por biópsia ou aspecto patognomônico, com captação focal." },
-          { valor: "2", rotulo: "2", ajuda: "Provavelmente benigno: captação baixa em partes moles atípicas ou captação óssea com aspecto benigno (degenerativo)." },
-          { valor: "3A", rotulo: "3A", ajuda: "Captação equívoca em partes moles típicas (linfonodo pélvico ou retroperitoneal)." },
-          { valor: "3B", rotulo: "3B", ajuda: "Captação equívoca em osso sem achado anatômico definitivo." },
-          { valor: "3C", rotulo: "3C", ajuda: "Captação intensa em sítio muito atípico: pensar em outro tumor." },
-          { valor: "3D", rotulo: "3D", ajuda: "Lesão anatômica que exige investigação, sem captação." },
-          { valor: "4", rotulo: "4", ajuda: "Captação intensa em sítio típico sem achado anatômico definitivo." },
-          { valor: "5", rotulo: "5", ajuda: "Captação intensa em sítio típico com achado anatômico correspondente." },
-          { valor: "5T", rotulo: "5T", ajuda: "Metástase tratada, com ou sem captação residual." }] }
-      ] }
-    ] }
-  ],
-  calculos: [
-    { id: "cat", tipo: "regras", regras: [
-      { quando: { campo: "benigno", igual: true }, resultado: "1" },
-      { quando: { campo: "tratada", igual: true }, resultado: "5T" },
-      { quando: { todos: [{ campo: "capt", igual: "sem captação significativa do radiofármaco" }, { campo: "invest", igual: true }] }, resultado: "3D" },
-      { quando: { todos: [{ campo: "capt", igual: "com captação intensa do radiofármaco" }, { campo: "sitio", igual: "tipico" }, { campo: "anat", igual: "definitivo" }] }, resultado: "5" },
-      { quando: { todos: [{ campo: "capt", igual: "com captação intensa do radiofármaco" }, { campo: "sitio", igual: "tipico" }] }, resultado: "4" },
-      { quando: { todos: [{ campo: "capt", igual: "com captação intensa do radiofármaco" }, { campo: "sitio", igual: "atipico" }] }, resultado: "3C" },
-      { quando: { todos: [{ campo: "capt", igual: "com captação discreta do radiofármaco" }, { campo: "sitio", igual: "atipico" }] }, resultado: "2" },
-      { quando: { todos: [{ campo: "capt", igual: "com captação discreta do radiofármaco" }, { campo: "anat", igual: "atipico" }] }, resultado: "2" },
-      { quando: { todos: [{ campo: "capt", igual: "com captação discreta do radiofármaco" }, { campo: "tecido", igual: "partes moles" }, { campo: "sitio", igual: "tipico" }] }, resultado: "3A" },
-      { quando: { todos: [{ campo: "capt", igual: "com captação discreta do radiofármaco" }, { campo: "tecido", igual: "osso" }, { campo: "sitio", igual: "tipico" }] }, resultado: "3B" }
-    ] },
-    { id: "catf", rotulo: "PSMA-RADS", tipo: "regras", regras: [
-      { quando: { todos: [{ campo: "muitas", igual: true }, { campo: "cat", em: ["3A", "3B", "3D"] }] }, resultado: "4" },
-      { quando: { campo: "cat", igual: "1" }, resultado: "1" },
-      { quando: { campo: "cat", igual: "2" }, resultado: "2" },
-      { quando: { campo: "cat", igual: "3A" }, resultado: "3A" },
-      { quando: { campo: "cat", igual: "3B" }, resultado: "3B" },
-      { quando: { campo: "cat", igual: "3C" }, resultado: "3C" },
-      { quando: { campo: "cat", igual: "3D" }, resultado: "3D" },
-      { quando: { campo: "cat", igual: "4" }, resultado: "4" },
-      { quando: { campo: "cat", igual: "5" }, resultado: "5" },
-      { quando: { campo: "cat", igual: "5T" }, resultado: "5T" }
-    ] },
-    { id: "leitura", tipo: "regras", regras: [
-      { quando: { campo: "catf", igual: "1" }, resultado: "de aspecto benigno" },
-      { quando: { campo: "catf", igual: "2" }, resultado: "de aspecto provavelmente benigno" },
-      { quando: { campo: "catf", igual: "3C" }, resultado: "de significado indeterminado, podendo corresponder a outra neoplasia" },
-      { quando: { campo: "catf", em: ["3A", "3B", "3D"] }, resultado: "de significado indeterminado" },
-      { quando: { campo: "catf", igual: "4" }, resultado: "com alta suspeita de câncer de próstata" },
-      { quando: { campo: "catf", igual: "5" }, resultado: "compatível com câncer de próstata" },
-      { quando: { campo: "catf", igual: "5T" }, resultado: "correspondendo a doença já tratada" }] },
-    { id: "rec", tipo: "regras", regras: [
-      { quando: { campo: "catf", igual: "3A" }, resultado: "biópsia, se acessível, ou controle por imagem em 3 a 6 meses" },
-      { quando: { campo: "catf", igual: "3B" }, resultado: "PET com fluoreto de sódio, RM ou biópsia óssea, ou controle por imagem" },
-      { quando: { campo: "catf", igual: "3C" }, resultado: "biópsia ou exame direcionado ao órgão (ex.: RM hepática)" },
-      { quando: { campo: "catf", igual: "3D" }, resultado: "biópsia ou exame direcionado ao órgão" },
-      { quando: { campo: "catf", igual: "2" }, resultado: "sem investigação adicional; estabilidade sem tratamento confirma benignidade" },
-      { quando: { campo: "catf", em: ["4", "5"] }, resultado: "confirmação histológica em geral dispensável" }] }
-  ],
-  frases: [
-    { modelo: "{{desc}} {{capt}}, medindo {{tam}} mm (SUVmáx: {{suv}}).", quando: { todos: [{ campo: "tam", preenchido: true }, { campo: "suv", preenchido: true }] } },
-    { modelo: "{{desc}} {{capt}}, medindo {{tam}} mm.", quando: { nao: { campo: "suv", preenchido: true } } },
-    { modelo: "{{desc}} {{capt}} (SUVmáx: {{suv}}).", quando: { nao: { campo: "tam", preenchido: true } } },
-    { modelo: "{{desc}} {{capt}}.", quando: { todos: [{ nao: { campo: "tam", preenchido: true } }, { nao: { campo: "suv", preenchido: true } }] } },
-    { modelo: "{{desc}}, já tratada.", quando: { todos: [{ campo: "tratada", igual: true }, { nao: { campo: "capt", preenchido: true } }] } },
-    { modelo: "{{desc2}}, medindo {{tam2}} mm (SUVmáx: {{suv2}})." },
-    { modelo: "{{desc2}}, medindo {{tam2}} mm.", quando: { nao: { campo: "suv2", preenchido: true } } },
-    { modelo: "{{desc2}} (SUVmáx: {{suv2}}).", quando: { nao: { campo: "tam2", preenchido: true } } }
-  ],
-  conclusao: [
-    { modelo: "{{desc}}, {{leitura}} (PSMA-RADS {{catf}})." },
-    { modelo: "{{desc2}} (PSMA-RADS {{cat2}})." },
-    { modelo: "Escore geral: PSMA-RADS {{catf}}.", quando: { campo: "lesoes", preenchido: true } },
-    { modelo: "Recomendação (PSMA-RADS 2.0): {{rec}}.", quando: { campo: "conduta", igual: true } }
-  ],
-  resumo: [
-    { titulo: "Categorias (versão 2.0)", tabela: { cabecalho: ["Categoria", "Definição", "Conduta"], linhas: [
-      ["1", "Benigno por biópsia ou aspecto patognomônico, com captação", "Nenhuma"],
-      ["2", "Provavelmente benigno: captação baixa (≈ pool) em partes moles atípicas, ou captação óssea com aspecto benigno", "Nenhuma; estável sem tratamento = benigno"],
-      ["3A", "Captação equívoca em partes moles típicas (linfonodo pélvico/retroperitoneal)", "Biópsia ou controle em 3–6 meses"],
-      ["3B", "Captação equívoca em osso, sem achado anatômico definitivo", "PET com NaF, RM, biópsia ou controle"],
-      ["3C", "Captação intensa em sítio muito atípico (outro tumor?)", "Biópsia ou imagem dirigida ao órgão"],
-      ["3D", "Lesão na TC que exige investigação, sem captação", "Biópsia ou imagem dirigida"],
-      ["4", "Captação intensa em sítio típico, sem achado anatômico definitivo", "Biópsia em geral dispensável"],
-      ["5", "Captação intensa em sítio típico com achado anatômico correspondente", "Biópsia dispensável (tecido para genômica, se útil)"],
-      ["5T", "Metástase tratada, com ou sem captação residual", "Seguir como sítio de doença"] ] } },
-    { titulo: "O que mudou da 1.0", itens: [
-      "1A foi extinta; antiga 1B virou 1.",
-      "3C e 3D simplificadas; 3D vale para qualquer lesão na TC sem captação que precise de investigação.",
-      "Com mais de cinco lesões malignas, 3A, 3B e 3D podem subir para 4.",
-      "Nova categoria 5T (metástase tratada).",
-      "Escore geral (ORS) = maior categoria entre as lesões; 5T só é o ORS quando for o único achado.",
-      "Localização anatômica pelos critérios PROMISE (miTNM)." ] },
-    { titulo: "Pegadinhas", itens: [
-      "Captação fisiológica: glândulas salivares e lacrimais, fígado, baço, rins, intestino, gânglios simpáticos (celíaco, estrelado, sacrais).",
-      "18F-PSMA-1007 tem mais captação óssea inespecífica (costelas): muitos focos isolados sem achado na TC são 2 ou 3B.",
-      "Câncer de próstata com baixa expressão de PSMA (neuroendócrino, alguns Gleason altos) pode não captar.",
-      "Captação no leito prostático perto da bexiga: o radiofármaco excretado pode mascarar recidiva." ] }
-  ],
-  referencias: [
-    "Werner RA, Hartrampf PE, Fendler WP, et al. Prostate-specific Membrane Antigen Reporting and Data System Version 2.0. Eur Urol. 2023;84(5):491-502.",
-    "Rowe SP, Pienta KJ, Pomper MG, Gorin MA. Proposal for a Structured Reporting System for Prostate-Specific Membrane Antigen-Targeted PET Imaging: PSMA-RADS Version 1.0. J Nucl Med. 2018;59(3):479-485.",
-    "Eiber M, Herrmann K, Calais J, et al. Prostate Cancer Molecular Imaging Standardized Evaluation (PROMISE): Proposed miTNM Classification for the Interpretation of PSMA-Ligand PET/CT. J Nucl Med. 2018;59(3):469-478."
-  ],
-  casos: [
-    { entrada: { desc: "Linfonodo ilíaco externo direito", tam: 9, suv: 12.4, capt: "com captação intensa do radiofármaco", sitio: "tipico", anat: "definitivo" }, espera: { catf: "5" },
-      contem: "Linfonodo ilíaco externo direito com captação intensa do radiofármaco, medindo 9 mm (SUVmáx: 12,4)." },
-    { entrada: { desc: "Linfonodo ilíaco comum esquerdo", tam: 5, capt: "com captação intensa do radiofármaco", sitio: "tipico", anat: "ausente" }, espera: { catf: "4", leitura: "com alta suspeita de câncer de próstata" } },
-    { entrada: { desc: "Linfonodo obturatório direito", capt: "com captação discreta do radiofármaco", sitio: "tipico", tecido: "partes moles", conduta: true }, espera: { catf: "3A" }, contem: "controle por imagem em 3 a 6 meses" },
-    { entrada: { desc: "Foco na sexta costela direita", capt: "com captação discreta do radiofármaco", sitio: "tipico", tecido: "osso", anat: "ausente" }, espera: { catf: "3B" } },
-    { entrada: { desc: "Foco na sexta costela direita", capt: "com captação discreta do radiofármaco", sitio: "tipico", tecido: "osso", anat: "ausente", muitas: true }, espera: { catf: "4" } },
-    { entrada: { desc: "Lesão no segmento VII do fígado", capt: "com captação intensa do radiofármaco", sitio: "atipico" }, espera: { catf: "3C" }, contem: "podendo corresponder a outra neoplasia (PSMA-RADS 3C)" },
-    { entrada: { desc: "Nódulo pulmonar no lobo inferior direito", tam: 11, capt: "sem captação significativa do radiofármaco", invest: true }, espera: { catf: "3D" } },
-    { entrada: { desc: "Gânglio celíaco", capt: "com captação discreta do radiofármaco", sitio: "atipico" }, espera: { catf: "2" } },
-    { entrada: { desc: "Hemangioma no corpo vertebral de T8", benigno: true, capt: "com captação discreta do radiofármaco" }, espera: { catf: "1", leitura: "de aspecto benigno" } },
-    { entrada: { desc: "Lesão esclerótica no ilíaco direito", tratada: true }, espera: { catf: "5T" }, contem: "Lesão esclerótica no ilíaco direito, já tratada." },
-    { entrada: { desc: "Linfonodo ilíaco externo direito", capt: "com captação intensa do radiofármaco", sitio: "tipico", anat: "definitivo",
-      lesoes: [{ desc2: "Foco na nona costela esquerda", suv2: 3.1, cat2: "3B" }] }, espera: { catf: "5" }, contem: "Foco na nona costela esquerda (PSMA-RADS 3B)." }
-  ]
-});
-
 /* Calculadora própria: hemorragia intraparenquimatosa na RM (idade do sangue em T1 × T2, volume ABC/2 e padrão de micro-hemorragias). Conteúdo escrito a partir das publicações primárias. */
 (globalThis.tutuCalcs ||= []).push({
   id: "hemorragia-rm", titulo: "Hemorragia intracraniana na RM — idade do sangue", aba: "Plantão", grupo: "Neuro", modalidade: "RM",
@@ -30555,9 +30521,9 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
   ]
 });
 
-/* Calculadora própria: lesão hipofisária incidental em TC/RM/PET (ACR 2018). Conteúdo escrito a partir da diretriz primária. */
+/* Calculadora própria: lesão hipofisária incidental em TC/RM (ACR 2018). Conteúdo escrito a partir da diretriz primária. */
 (globalThis.tutuCalcs ||= []).push({
-  id: "inc-hipofise", titulo: "Lesão hipofisária incidental — ACR 2018", aba: "Incidentalomas", grupo: "Neuro", modalidade: "TC/RM/PET",
+  id: "inc-hipofise", titulo: "Lesão hipofisária incidental — ACR 2018", aba: "Incidentalomas", grupo: "Neuro", modalidade: "TC/RM",
   palavras: "hipofise hipofisaria sela turcica adenoma microadenoma macroadenoma rathke cisto quiasma seio cavernoso incidentaloma pet fdg",
   versao: "Hoang JK et al., JACR 2018",
   aviso: "Para lesão hipofisária achada incidentalmente em adulto (≥ 18 anos) assintomático, em exame feito por outro motivo. Com sintomas de disfunção hipofisária ou alteração visual, a investigação é dirigida e não incidental.",
@@ -30681,9 +30647,9 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
   ]
 });
 
-/* Calculadora própria: nódulo tireoidiano incidental em TC/RM/PET (ACR 2015). Conteúdo escrito a partir da diretriz primária. */
+/* Calculadora própria: nódulo tireoidiano incidental em TC/RM (ACR 2015). Conteúdo escrito a partir da diretriz primária. */
 (globalThis.tutuCalcs ||= []).push({
-  id: "inc-tireoide", titulo: "Nódulo tireoidiano incidental em TC/RM/PET — ACR 2015", aba: "Incidentalomas", grupo: "Cabeça e pescoço", modalidade: "TC/RM/PET",
+  id: "inc-tireoide", titulo: "Nódulo tireoidiano incidental em TC/RM — ACR 2015", aba: "Incidentalomas", grupo: "Cabeça e pescoço", modalidade: "TC/RM",
   palavras: "tireoide tireoidiano tiroide nodulo incidental incidentaloma pet fdg captacao ultrassom bocio mergulhante",
   versao: "Hoang JK et al., JACR 2015",
   aviso: "Para nódulo tireoidiano achado incidentalmente em TC, RM ou PET de adulto. Não usar para nódulo visto na US (usar TI-RADS), em criança, com suspeita clínica de doença tireoidiana ou história de irradiação cervical.",
@@ -34024,7 +33990,7 @@ Responda APENAS com um JSON válido (sem markdown):
     p.setAttribute("d", "M7 3h10a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM8.5 6.5h7v3h-7zM8.5 13h.01M12 13h.01M15.5 13h.01M8.5 16.5h.01M12 16.5h.01M15.5 16.5h.01");
     svg.append(p);
     calcTab.replaceChildren(svg, ui.el("span", {}, "Calculadoras e ferramentas"));
-    calcTab.title = "Calculadoras e ferramentas"; calcTab.setAttribute("aria-label", "Calculadoras e ferramentas");
+    calcTab.title = "Calculadoras e ferramentas · Alt+C"; calcTab.setAttribute("aria-label", "Calculadoras e ferramentas");
     calcTab.removeAttribute("role"); calcTab.removeAttribute("aria-selected");
   }
   const panelOrig = ui.panel;
@@ -34072,10 +34038,18 @@ Responda APENAS com um JSON válido (sem markdown):
   pill.append(ui.button("‹", () => { idx--; mostra(); }, { "aria-label": "Aviso anterior" }), lbl, txt,
     ui.button("›", () => { idx++; mostra(); }, { "aria-label": "Próximo aviso" }));
   pill.addEventListener("mousedown", e => e.preventDefault());
-  fmtBar?.append(pill);
+  // 12/12/2026 (Artur): as duas pílulas (dúvidas/obrigatórios e conferência) ficam numa linha, centralizadas.
+  const pilulas = ui.el("div", { id: "v2Pilulas" });
+  const marc = $id("v2Marcador");
+  if (marc) pilulas.append(marc);
+  pilulas.append(pill);
+  fmtBar?.append(pilulas);
   const box = $id("alertBox");
+  // Não entram: conclusão vazia (laudo ainda em andamento) e [<>] obrigatórios (já estão na pílula de dúvidas).
+  const invalido = ([k, v]) => /obrigat/i.test(k + " " + v) || /\[<>\]/.test(v) || /conclus[aã]o.{0,20}vazia/i.test(k + " " + v);
   const ler = () => {
     try { alertas = typeof localChecks === "function" ? localChecks() : computeAlerts(); } catch (_) { alertas = []; }
+    alertas = (alertas || []).filter(a => Array.isArray(a) && !invalido(a));
     mostra();
   };
   if (box) new MutationObserver(ler).observe(box, { childList: true, subtree: true });
@@ -34089,33 +34063,188 @@ Responda APENAS com um JSON válido (sem markdown):
   };
   const familia = s => {
     const n = fold(s);
-    return /cranio|encefal|sela|hipofise|cerebr/.test(n) ? "neuro" : /pescoc|tireoid|face|seios|orbita|parotid/.test(n) ? "pescoco" :
+    return /cranio|encefal|sela|hipofise|cerebr/.test(n) ? "neuro" : /pescoc|tireoid|face|seios|orbita|parotid|(?<!coluna )cervical/.test(n) ? "pescoco" :
       /obstet|gesta|morfolog|fetal|translucen/.test(n) ? "obst" : /coluna|joelho|ombro|quadril|tornozelo|punho|cotovelo|\bmao\b|\bpe\b|musculo|osso|osse/.test(n) ? "msk" :
       /mama/.test(n) ? "mama" : "corpo";
   };
   const famGrupo = { "Neuro": "neuro", "Cabeça e pescoço": "pescoco", "Obstetrícia": "obst", "MSK": "msk", "Mama": "mama" };
   const regiao = { "Tórax": "torax pulmao pulmonar mediastino", "Abdome": "abdome abdominal figado rins renal vesicula pancreas baco",
     "Neuro": "cranio encefalo cerebro", "Cabeça e pescoço": "pescoco tireoide cervical", "MSK": "coluna joelho ombro quadril",
-    "Vascular": "aorta angio doppler arterial venoso", "Obstetrícia": "obstetrica gestacao", "Pelve": "pelve transvaginal utero ovario prostata" };
+    "Vascular": "aorta angio doppler arterial venoso", "Obstetrícia": "obstetrica gestacao", "Pelve": "pelve pelvica transvaginal utero ovario prostata", "Ginecologia": "pelvica feminina transvaginal utero ovario anexo" };
   const textoExame = ex => [ex.name, ex.proto, ...(ex.voz || []), ...(ex.groups || [])].join(" ");
-  ui.exameParaFicha = ficha => {
+  // 12/12/2026 (Artur): lista de máscaras em ordem de probabilidade (TI-RADS: USG tireoide > USG cervical > … > PAAF).
+  const PROCED = /\b(?:punc|puncao|paaf|biops|guiad|drenag|agulha|infiltrac|bloqueio|marcacao|ablac|aspirac)/;
+  const modsDe = ficha => [...new Set(String(ficha?.modalidade || "").replace(/PET\/TC/g, "PET-TC").replace(/Angio-/g, "").split("/")
+    .map(m => m.trim().toUpperCase().replace(/^USG$/, "US").replace(/^RADIOGRAFIA$/, "RX")).filter(m => ["TC", "US", "RM", "RX"].includes(m)))];
+  ui.mascarasParaFicha = (ficha, limite = 6) => {
+    try {
+      if (!ficha || typeof EXAMS === "undefined") return [];
+      const mods = modsDe(ficha);
+      if (!mods.length) return [];
+      const STOP = /^(?:ultrassom|ultrassonografia|tomografia|computadorizada|ressonancia|magnetica|exame|total|controle|contraste|guiada|guiado)$/;
+      const pals = t => fold(t).split(/[^a-z0-9]+/).filter(w => w.length >= 4 && !STOP.test(w));
+      const raiz = w => w.slice(0, 6);
+      const tFicha = new Set(pals([ficha.titulo, ficha.palavras].join(" "))), rFicha = new Set([...tFicha].map(raiz));
+      const tReg = new Set(pals(regiao[ficha.grupo] || "").filter(w => !tFicha.has(w)));
+      const famF = famGrupo[ficha.grupo] || "corpo";
+      let freq = {}; try { freq = JSON.parse(localStorage.getItem("tutu_exam_freq_v1") || "{}") || {}; } catch (_) {}
+      const curId = typeof current !== "undefined" ? current?.id : null;
+      const lista = EXAMS.filter(e => e.tipo !== "parecer" && mods.includes(modDe(textoExame(e)))).map(e => {
+        const nome = fold(e.name), pal = new Set(pals(textoExame(e)));
+        const bruto = [...pal].reduce((a, w) => a + (tFicha.has(w) ? 1 : tReg.has(w) ? 0.5 : 0), 0) +
+          2 * pals(e.name).filter(w => rFicha.has(raiz(w))).length + pals(e.name).filter(w => tReg.has(w)).length + (familia(textoExame(e)) === famF ? 1 : 0);
+        const proc = PROCED.test(nome) || /^proc-/.test(e.id);
+        return { ex: e, bruto, n: bruto - (proc ? 20 : 0), freq: Number(freq[e.id]) || 0, ordem: mods.indexOf(modDe(textoExame(e))), atual: e.id === curId,
+          nome: typeof fullName === "function" ? fullName(e) : e.name };
+      }).filter(x => x.bruto >= (x.n < x.bruto ? 5 : 1.5))
+        .sort((a, b) => b.n - a.n || b.freq - a.freq || a.ordem - b.ordem || a.nome.length - b.nome.length);
+      return lista.slice(0, limite);
+    } catch (_) { return []; }
+  };
+  // Troca para a máscara escolhida (salva o exame aberto em outra aba se ele já tiver texto; nada é apagado).
+  ui.trocarParaMascara = ex => {
+    if (!ex || typeof current === "undefined" || current?.id === ex.id) return { trocou: false };
+    const antes = ui.activeId?.();
+    if (!ui.audioTarget?.(ex)) return { trocou: false, motivo: "não foi possível trocar de exame agora" };
+    return { trocou: true, nome: typeof fullName === "function" ? fullName(ex) : ex.name, novaAba: ui.activeId?.() !== antes };
+  };
+  // O exame aberto serve para a ferramenta? (mesma modalidade e mesma região; procedimento nunca serve sozinho)
+  const compativel = ficha => {
+    if (!ficha || typeof current === "undefined" || !current) return false;
+    const mods = modsDe(ficha), curTxt = textoExame(current);
+    if (!mods.includes(modDe(curTxt)) || PROCED.test(fold(current.name)) || /^proc-/.test(current.id || "")) return false;
+    const termos = new Set(fold([ficha.titulo, ficha.palavras, regiao[ficha.grupo] || ""].join(" ")).split(/[^a-z0-9]+/).filter(w => w.length >= 4));
+    const nota = new Set(fold(curTxt).split(/[^a-z0-9]+/).filter(w => w.length >= 4 && termos.has(w))).size;
+    return nota > 0 || familia(curTxt) === (famGrupo[ficha.grupo] || "corpo");
+  };
+  // Opções do menu "Inserir no laudo": o exame aberto primeiro (se servir), depois as máscaras por probabilidade.
+  ui.opcoesInserir = ficha => {
+    const lista = ui.mascarasParaFicha(ficha, 6);
+    if (compativel(ficha)) {
+      const i = lista.findIndex(x => x.atual);
+      const atual = i >= 0 ? lista.splice(i, 1)[0] : { ex: current, atual: true, nome: typeof fullName === "function" ? fullName(current) : current.name };
+      lista.unshift(atual);
+    }
+    return lista.slice(0, 6);
+  };
+  ui.exameParaFicha = (ficha, escolhido) => {
     try {
       if (!ficha || typeof EXAMS === "undefined" || typeof current === "undefined") return null;
-      const mods = [...new Set(String(ficha.modalidade || "").replace(/PET\/TC/g, "PET-TC").replace(/Angio-/g, "").split("/")
-        .map(m => m.trim().toUpperCase().replace(/^USG$/, "US").replace(/^RADIOGRAFIA$/, "RX")).filter(m => ["TC", "US", "RM", "RX"].includes(m)))];
+      if (escolhido) return escolhido.id === current.id ? null : ui.trocarParaMascara(escolhido);
+      const mods = modsDe(ficha);
       if (!mods.length) return null;
+      const cur = current, curTxt = textoExame(cur);
       const termos = new Set(fold([ficha.titulo, ficha.palavras, regiao[ficha.grupo] || ""].join(" ")).split(/[^a-z0-9]+/).filter(w => w.length >= 4));
       const nota = ex => new Set(fold(textoExame(ex)).split(/[^a-z0-9]+/).filter(w => w.length >= 4 && termos.has(w))).size;
-      const famF = famGrupo[ficha.grupo] || "corpo";
-      const cur = current;
-      if (mods.includes(modDe(textoExame(cur))) && (nota(cur) > 0 || familia(textoExame(cur)) === famF)) return null;
-      const cand = EXAMS.filter(e => e.tipo !== "parecer" && mods.includes(modDe(textoExame(e))))
-        .map(e => ({ e, n: nota(e) + (familia(textoExame(e)) === famF ? 1 : 0), ordem: mods.indexOf(modDe(textoExame(e))) }))
-        .filter(x => x.n > 0).sort((a, b) => b.n - a.n || a.ordem - b.ordem);
+      if (compativel(ficha)) return null;
+      const cand = ui.mascarasParaFicha(ficha, 1);
       if (!cand.length) return { trocou: false, motivo: "sem máscara compatível" };
-      const antes = ui.activeId?.(), ex = cand[0].e;
-      if (!ui.audioTarget?.(ex)) return { trocou: false, motivo: "não foi possível trocar de exame agora" };
-      return { trocou: true, nome: typeof fullName === "function" ? fullName(ex) : ex.name, novaAba: ui.activeId?.() !== antes };
+      return ui.trocarParaMascara(cand[0].ex);
     } catch (_) { return null; }
   };
+})();
+
+/* 12/12/2026 (Artur): atalho "#" na folha busca máscaras (como o "*" busca ferramentas), lupa da busca geral no trilho
+   (Ctrl+P) e o atalho de cada botão aparece na dica ao passar o mouse. */
+(() => {
+  "use strict";
+  const ui = window.tutuV2; if (!ui?.el || typeof document === "undefined") return;
+  const $id = id => document.getElementById(id);
+  const sheetEl = typeof sheet !== "undefined" ? sheet : $id("laudo");
+
+  /* ---------- lupa (busca geral) logo abaixo da calculadora ---------- */
+  const calcTab = $id("rightTab1");
+  if (calcTab) {
+    const lupa = ui.button("", () => ui.openPalette?.(), { id: "v2Lupa", type: "button", title: "Busca geral · Ctrl+P", "aria-label": "Busca geral" });
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("class", "v2-calc-ico");
+    const p = document.createElementNS(svg.namespaceURI, "path");
+    p.setAttribute("d", "M10.5 4a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13zM15.3 15.3 20 20");
+    svg.append(p); lupa.append(svg);
+    calcTab.after(lupa);
+    // O antigo botão "Ctrl K" da barra de cima vira esta lupa.
+    [...document.querySelectorAll("#v2Top button")].filter(b => b.textContent.trim() === "Ctrl K").forEach(b => b.remove());
+  }
+
+  /* ---------- atalho visível na dica de cada botão ---------- */
+  const DICAS = [["#copiar", "Ctrl+C"], ["#conversaAbrir", "F6"], ["#hudOpen", "Ctrl+Shift+J"], ["#newCaseTab", "F7"],
+    ["#undoBtn", "F9"], ["#leftToggle", "Ctrl+E"], ["#settingsOpen", "Ctrl+,"], ["#rightTab1", "Alt+C"], ["#v2Lupa", "Ctrl+P"],
+    ["#v2Marcador", "F4"]];
+  const temAtalho = (t, k) => t.replace(/\s/g, "").toLowerCase().includes(k.replace(/\s/g, "").toLowerCase()) ||
+    t.replace(/\s/g, "").toLowerCase().includes(k.replace(/\+/g, "").toLowerCase());
+  const dicas = () => {
+    for (const [sel, k] of DICAS) {
+      const b = document.querySelector(sel); if (!b) continue;
+      const t = b.title || b.getAttribute("aria-label") || b.textContent.trim();
+      if (!temAtalho(t, k)) b.title = (t ? t + " · " : "") + k;
+    }
+    // Botões do rodapé de atalhos já mostram a tecla; aqui só garante a dica.
+    document.querySelectorAll("#v2Footer .v2-shortcuts button").forEach(b => { if (!b.title) b.title = b.textContent; });
+  };
+  dicas(); setTimeout(dicas, 1500);
+
+  /* ---------- "#" na folha: painel vertical sutil para abrir máscaras ---------- */
+  if (!sheetEl || typeof EXAMS === "undefined") return;
+  const core = window.TutuV2Core;
+  let menu = null, itens = [], idx = 0, blocoAtivo = null;
+  const blocoDoCursor = () => {
+    const sel = getSelection();
+    if (!sel.rangeCount || !sheetEl.contains(sel.anchorNode)) return null;
+    let b = sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement;
+    while (b && b.parentElement !== sheetEl) b = b.parentElement;
+    return b && b.parentElement === sheetEl ? b : null;
+  };
+  const gatilho = txt => (String(txt || "").replace(/ /g, " ").match(/^\s*#([^\r\n#]{0,40})$/) || [])[1];
+  const fechar = () => { menu?.remove(); menu = null; itens = []; blocoAtivo = null; };
+  const nomeDe = ex => typeof fullName === "function" ? fullName(ex) : ex.name;
+  const filtrar = q => {
+    const freq = Object.fromEntries((ui.frequentExams?.(200) || []).map(({ ex, count }) => [ex.id, count]));
+    return EXAMS.map((ex, i) => ({ ex, i, s: core?.score ? core.score(q, [nomeDe(ex), ...(ex.voz || [])].join(" ")) : 1 }))
+      .filter(x => x.s > 0).sort((a, b) => b.s - a.s || (freq[b.ex.id] || 0) - (freq[a.ex.id] || 0) || a.i - b.i).slice(0, 10).map(x => x.ex);
+  };
+  const marcar = () => menu?.querySelectorAll(".v2-calc-menu-opt").forEach((b, i) => b.setAttribute("aria-selected", String(i === idx)));
+  const abrirMascara = ex => {
+    const b = blocoAtivo; fechar();
+    if (b?.isConnected) {
+      b.innerHTML = "<br>";
+      const r = document.createRange(); r.setStart(b, 0); r.collapse(true);
+      const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+      if (typeof sheetRange !== "undefined") sheetRange = r.cloneRange();
+    }
+    // Se a folha tiver texto, o exame atual fica salvo na aba dele e a máscara abre em aba nova; nada é apagado.
+    if (ui.audioTarget) ui.audioTarget(ex); else ui.newTab?.(ex.id);
+    if (typeof setStatus === "function") setStatus(`Abri ${nomeDe(ex)}.`);
+  };
+  const desenhar = (bloco, q) => {
+    itens = filtrar(q); idx = 0; blocoAtivo = bloco;
+    if (!menu) { menu = ui.el("div", { class: "v2-calc-menu v2-masc-menu", role: "listbox", "aria-label": "Máscaras" }); document.body.append(menu); }
+    menu.replaceChildren();
+    if (!itens.length) menu.append(ui.el("div", { class: "v2-calc-menu-empty" }, "Nenhuma máscara encontrada"));
+    itens.forEach((ex, i) => {
+      const b = ui.el("button", { type: "button", class: "v2-calc-menu-opt", role: "option", "aria-selected": String(i === idx) });
+      b.append(ui.el("span", { class: "v2-calc-menu-grp" }, ex.tipo === "parecer" ? "Parecer" : "Máscara"), ui.el("span", {}, nomeDe(ex)));
+      b.addEventListener("mousedown", e => { e.preventDefault(); abrirMascara(ex); });
+      menu.append(b);
+    });
+    const r = bloco.getBoundingClientRect(), h = menu.offsetHeight || 240, w = Math.min(340, innerWidth - 20);
+    let top = r.bottom + 6; if (top + h > innerHeight - 54 && r.top - h - 6 >= 48) top = r.top - h - 6;
+    menu.style.left = Math.max(10, Math.min(innerWidth - w - 10, r.left)) + "px";
+    menu.style.top = Math.max(48, Math.min(innerHeight - h - 10, top)) + "px";
+  };
+  sheetEl.addEventListener("input", () => {
+    const b = blocoDoCursor(); const q = b ? gatilho(b.textContent) : undefined;
+    if (q === undefined) { if (menu) fechar(); return; }
+    desenhar(b, q.trim());
+  });
+  window.addEventListener("keydown", e => {
+    if (!menu) return;
+    const k = e.key;
+    if (k === "ArrowDown" || k === "ArrowUp") {
+      e.preventDefault(); e.stopImmediatePropagation();
+      if (itens.length) { idx = (idx + (k === "ArrowDown" ? 1 : -1) + itens.length) % itens.length; marcar(); menu.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" }); }
+    } else if ((k === "Enter" || k === "Tab") && itens.length && !e.ctrlKey && !e.altKey) {
+      e.preventDefault(); e.stopImmediatePropagation(); abrirMascara(itens[idx]);
+    } else if (k === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); fechar(); }
+  }, true);
+  document.addEventListener("pointerdown", e => { if (menu && !menu.contains(e.target)) fechar(); });
 })();
