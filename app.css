@@ -1806,3 +1806,17 @@ body.tutu-v2:not(.sepia-night) #laudo { background:#ffffff; border-color:transpa
 #leoradDialog .leorad-ins-menu button[aria-selected="true"] { background:#dbe7f8; outline:1px solid #6b93d6; }
 #leoradPreview[contenteditable="true"] { cursor:text; outline:none; }
 #leoradPreview[contenteditable="true"]:focus { box-shadow:0 0 0 2px color-mix(in srgb, #6b93d6 45%, transparent); border-radius:8px; }
+/* 12/12/2026 (Artur): rodada 6 */
+#v2Lupa .v2-calc-ico { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; }
+/* Modo compacto (janela estreita de 440 px encostada à direita, ao lado do PACS): uma coluna só. As regras das laterais recolhidas apertavam a coluna do meio. */
+.tutu-v2 #tutuApp.compact.compact { grid-template-columns:minmax(0,1fr) !important; grid-template-areas:"top" "center" "foot" !important; }
+/* Textos padrão: cartões mais finos; conclusão recuada em cinza mais escuro, como na aba Notas do Radio. */
+#v2PadroesPop .v2-padroes-item { padding:4px 8px; border-radius:8px; }
+#v2PadroesPop .v2-padroes-tx { gap:2px; }
+#v2PadroesPop .v2-padroes-conc { align-self:stretch; margin-left:16px; padding:0; border:0; border-radius:0; background:transparent; font-size:12px; color:color-mix(in srgb, var(--ink, #222) 62%, var(--muted, #777)); }
+#v2PadroesPop .v2-padroes-act button { padding:2px 8px; }
+/* Fonte da página igual à do site Radio (o box do laudo continua Arial 11 / Times 12 no PACS da Ecomax). */
+.tutu-v2 { --fonte-radio: ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI Variable Display","Segoe UI",Helvetica,Arial,sans-serif; }
+body.tutu-v2, .tutu-v2 #tutuApp, .tutu-v2 button, .tutu-v2 input, .tutu-v2 select, .tutu-v2 textarea { font-family:var(--fonte-radio); }
+#volHint { display:none !important; }
+#tutuApp.compact #v2Left, #tutuApp.compact #v2Right, #tutuApp.compact .v2-left-head { display:none !important; }

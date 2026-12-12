@@ -1,4 +1,4 @@
-window.__SITE_VERSION__ = "b203583 · 11/12 21:41";
+window.__SITE_VERSION__ = "8cd3925 · 11/12 22:35";
 /* ============ FORMATAÇÃO ============ */
 const FORMAT = {
   font: "Arial", size: "11pt",
@@ -425,8 +425,9 @@ function renderExams(){
       if (!ex.mine){ const s = document.createElement("span"); s.className = "prov"; s.textContent = " · provisória"; p.append(s); }
       b.dataset.id = ex.id;
       b.onclick = () => { selectExam(ex.id, false); if ($("examCol").classList.contains("peek")) hidePeekNow(); };
-      b.ondblclick = () => { hidePeekNow(); openModal("mascModal"); renderMascList(); loadMask(ex.id); $("mNome").focus(); };
-      b.title = "Clique para laudar · dois cliques para editar a máscara";
+      // 12/12/2026 (Artur): botão direito abre a edição da máscara (o duplo clique abria o exame no 1º clique).
+      b.oncontextmenu = e => { e.preventDefault(); hidePeekNow(); openModal("mascModal"); renderMascList(); loadMask(ex.id); $("mNome").focus(); };
+      b.title = "Clique para laudar · botão direito para editar a máscara";
       box.append(b);
     }
   }
@@ -6033,7 +6034,9 @@ window.tutuSite.appReady = true;
             /^\s*(?:x|×|por)\s*\d/i.test(part.slice(end))) continue;
         // volStr é adaptativo; br é o mesmo formatador, com a precisão pedida na v2.
         const value = triple.vol >= 1 && triple.vol < 10 ? volStr(triple.vol) : br(triple.vol, 1);
-        edits.push({ at: sentence.index + end, text: querPeso ? `, com volume e peso estimados de ${value} cm³ (${value} g)` : ", com volume estimado de " + value + " cm³" });
+        // 12/12/2026 (Artur): coleção/líquido em ml; nódulo, cisto e órgão em cm³.
+        const un = /cole[cç][aã]o|l[ií]quid|derrame|ascite|hematoma|abscesso|res[ií]duo|bexiga/i.test(part) ? "ml" : "cm³";
+        edits.push({ at: sentence.index + end, text: querPeso ? `, com volume e peso estimados de ${value} cm³ (${value} g)` : ", com volume estimado de " + value + " " + un });
       }
     }
     return edits;
@@ -13855,6 +13858,30 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     return modelSheetHtml({ mask: text, tipo: "parecer" })
       .replace(/&amp;((?:amp|lt|gt|quot|#39|#123|#125);)/g, "&$1");
   }
+  const FECHO_RE = /^(?:regi[oõ]es vizinhas|demais (?:estruturas|regi)|restante d)/i;
+  const NORMAL_RE = /dentro dos limites da normalidade|sem altera[cç][oõ]es|aspecto (?:ecogr[aá]fico )?normal|exame normal/i;
+  const STOP_ST = new Set(["com","sem","para","pelos","pelas","entre","sendo","medindo","apresenta","dimens","contor","regul","ecote","textu","norma","limit","aspec","forma","topog","volum","porca","presen","evide","parenq","homog"]);
+  const fold5 = w => w.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().slice(0, 5);
+  function stems(txt) {
+    return new Set(String(txt).split(/[^\p{L}]+/u).filter(w => w.length >= 4).map(fold5).filter(w => !STOP_ST.has(w)));
+  }
+  // Parágrafo dos Achados que mais fala do mesmo órgão da frase (ignora linhas de medida, títulos e o fecho).
+  function melhorParagrafo(cands, frase) {
+    const alvo = stems(frase);
+    let best = null, nota = 0;
+    for (const p of cands) {
+      const t = p.textContent.trim();
+      if (!t || /\d|\[<|volume|:\s*$/i.test(t) || FECHO_RE.test(t)) continue;
+      const sc = [...stems(t)].filter(w => alvo.has(w)).length;
+      if (sc > nota) { nota = sc; best = p; }
+    }
+    return best;
+  }
+  function paragrafoVazio(modelo) {
+    const p = document.createElement(modelo?.tagName === "DIV" ? "div" : "p");
+    p.append(document.createElement("br"));
+    return p;
+  }
   function insertInSections() {
     if ((current.frases?.[0]?.modelo || "").startsWith("{{centro}}")) return false;
     // Mesmo padrão de secaoConclusao do editor: filhos diretos, cabeçalho normalizado e maior número.
@@ -13896,9 +13923,41 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
           }
         }
       }
+      // 12/12/2026 (Artur): sem cursor nos Achados, a frase entra logo abaixo da frase do órgão
+      // (ex.: "Tireoide com topografia…"), com uma linha em branco antes das medidas.
+      let ancora = null;
+      if (alvoAchados === ps[hi]) {
+        ancora = melhorParagrafo(ps.slice(achados + 1, hi), phrases.join(" "));
+        const fecho = ps.slice(achados + 1, hi).find(p => FECHO_RE.test(p.textContent.trim()));
+        alvoAchados = ancora ? ancora.nextSibling : (fecho || ps[hi]);
+      }
+      const antesDoAlvo = alvoAchados ? alvoAchados.previousSibling : sheet.lastChild;
       add(phrases.join("\n"), alvoAchados || ps[hi]);
+      if (ancora && alvoAchados && alvoAchados !== ps[hi] && alvoAchados.textContent.trim()) sheet.insertBefore(paragrafoVazio(ancora), alvoAchados);
+      // Linha em branco antes de "Regiões vizinhas…" (fecho dos achados).
+      for (const p of [...sheet.children]) {
+        if (FECHO_RE.test(p.textContent.trim()) && p.previousElementSibling?.textContent.trim()) sheet.insertBefore(paragrafoVazio(p), p);
+      }
+      void antesDoAlvo;
     }
     if (conclusions.length) {
+      // 12/12/2026 (Artur): achado alterado tira a conclusão "normal" do mesmo órgão (ou a global) e renumera.
+      const novas = stems(conclusions.join(" ") + " " + phrases.join(" "));
+      for (const p of filled.slice()) {
+        const t = p.textContent.trim();
+        if (!NORMAL_RE.test(t)) continue;
+        const global = /^(?:\d+\s*[.)]\s*)?(?:exame|estudo)\b/i.test(t);
+        if (global || [...stems(t)].some(w => novas.has(w))) { p.remove(); filled.splice(filled.indexOf(p), 1); blocks.splice(blocks.indexOf(p), 1); }
+      }
+      next = 0;
+      for (const p of filled) {
+        const m = p.textContent.match(/^\s*\d+\s*[.)]\s*/);
+        if (!m) continue;
+        next++;
+        const w = document.createTreeWalker(p, NodeFilter.SHOW_TEXT); let tn;
+        while ((tn = w.nextNode()) && !/\d/.test(tn.nodeValue)) {}
+        if (tn) tn.nodeValue = tn.nodeValue.replace(/^(\s*)\d+(\s*[.)])/, `$1${next}$2`);
+      }
       const last = filled[filled.length - 1];
       const after = last ? blocks.slice(blocks.indexOf(last) + 1) : blocks;
       const target = after.find(p => onlyNumber(p.textContent)) || null;
@@ -14427,7 +14486,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     };
     form.addEventListener("focusin", e => { ajudaFixa.textContent = ajudaDe(e.target); });
     form.addEventListener("focusout", e => { if (!form.contains(e.relatedTarget)) ajudaFixa.textContent = ""; });
-    prevCol.append(prevLabel, tabsEl, preview, condutaEl, resumoEl, status, actions, ajudaFixa, avisoEl);
+    prevCol.append(prevLabel, ajudaFixa, tabsEl, preview, condutaEl, resumoEl, status, actions, avisoEl);
     workspace.append(formCol, prevCol);
 
     search.addEventListener("keydown", e => {
@@ -18295,10 +18354,12 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
       return items;
     }
 
-    for (const rawLine of String(entry[3] || "").split(/\r?\n/)) {
-      const l = cleanText(rawLine);
-      if (!l || l.length < 8) continue;
-      pushItem(l, "");
+    // Sem a estrutura aninhada (achado fora, conclusão dentro), junta a linha seguinte que tem cara de conclusão.
+    const linhas = String(entry[3] || "").split(/\r?\n/).map(cleanText).filter(l => l && l.length >= 8);
+    for (let i = 0; i < linhas.length; i++) {
+      const prox = linhas[i + 1];
+      if (prox && isLikelyConc(linhas[i], prox, sugApi)) { pushItem(linhas[i], prox); i++; }
+      else pushItem(linhas[i], "");
     }
     return items;
   }
@@ -18933,17 +18994,17 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
       title: it.conclusao ? "Colar achado na linha certa + conclusão" : "Colar achado na linha certa"
     });
     textoBtn.addEventListener("mousedown", e => e.preventDefault());
-    if (it.titulo || it.fonteLabel || (it.freq && it.freq > 1)) {
+    // 12/12/2026 (Artur): sem o selo da fonte ("Notas USG") em cada cartão.
+    if (it.titulo || (it.freq && it.freq > 1)) {
       const metaRow = el("span", { class: "v2-padroes-meta" });
       if (it.titulo) metaRow.append(el("span", { class: "v2-padroes-tit" }, it.titulo));
-      if (it.fonteLabel) metaRow.append(el("span", { class: "v2-padroes-src" }, it.fonteLabel));
       if (it.freq && it.freq > 1) metaRow.append(el("span", { class: "v2-padroes-freq" }, `×${it.freq}`));
       textoBtn.append(metaRow);
     }
     textoBtn.append(el("span", { class: "v2-padroes-ach" }, it.achado));
     if (it.conclusao) {
-      const concTag = el("span", { class: "v2-padroes-conc" });
-      concTag.append(el("b", {}, "Conclusão: "), it.conclusao.replace(/\n+/g, " · "));
+      // Conclusão recuada e em cinza mais escuro, como na aba Notas do Radio (achado fora, conclusão dentro).
+      const concTag = el("span", { class: "v2-padroes-conc", title: "Conclusão" }, it.conclusao.replace(/\n+/g, " · "));
       textoBtn.append(concTag);
     }
     const act = el("div", { class: "v2-padroes-act" });
@@ -18990,32 +19051,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
       for (const it of favs) popList.append(criarCardItem(it, "v2-padroes-fav-item"));
     }
 
-    // 2. Padrões próprios da máscara
-    const filtradosMask = itensCache.filter(matchesQuery);
-    if (filtradosMask.length) {
-      if (temNotas || favs.length) {
-        popList.append(el("div", { class: "v2-padroes-sec-hdr" }, "Padrões da máscara"));
-      }
-      const grupos = P.agruparPorOrgao(filtradosMask, typeof current !== "undefined" ? current : null, Sug);
-
-      for (const grp of grupos) {
-        const aberto = !!q || expandedOrgs.has(grp.id);
-        const orgBtn = button("", () => {
-          if (expandedOrgs.has(grp.id)) expandedOrgs.delete(grp.id);
-          else expandedOrgs.add(grp.id);
-          renderLista();
-        }, { class: "v2-padroes-org", "aria-expanded": String(aberto) });
-        orgBtn.append(
-          el("span", { class: "v2-padroes-chev" }, aberto ? "▾" : "▸"),
-          el("span", { class: "v2-padroes-org-lbl" }, grp.label),
-          el("small", { class: "v2-padroes-org-cnt" }, String(grp.itens.length))
-        );
-        orgBtn.addEventListener("mousedown", e => e.preventDefault());
-        popList.append(orgBtn);
-        if (!aberto) continue;
-        for (const it of grp.itens) popList.append(criarCardItem(it));
-      }
-    }
+    // 2. 12/12/2026 (Artur): a seção "Padrões da máscara" saiu; os textos vêm só das notas e dos favoritos.
 
     // 3. Árvore das notas (Notas TC, USG, Tomografia, Exames!!)
     const arvFiltrada = q ? P.filtrarArvoreNotas(arvBruta, q) : arvBruta;
@@ -34158,9 +34194,10 @@ Responda APENAS com um JSON válido (sem markdown):
     const lupa = ui.button("", () => ui.openPalette?.(), { id: "v2Lupa", type: "button", title: "Busca geral · Ctrl+P", "aria-label": "Busca geral" });
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("class", "v2-calc-ico");
-    const p = document.createElementNS(svg.namespaceURI, "path");
-    p.setAttribute("d", "M10.5 4a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13zM15.3 15.3 20 20");
-    svg.append(p); lupa.append(svg);
+    const c = document.createElementNS(svg.namespaceURI, "circle");
+    c.setAttribute("cx", "10.5"); c.setAttribute("cy", "10.5"); c.setAttribute("r", "6");
+    const p = document.createElementNS(svg.namespaceURI, "path"); p.setAttribute("d", "M15 15l5 5");
+    svg.append(c, p); lupa.append(svg);
     calcTab.after(lupa);
     // O antigo botão "Ctrl K" da barra de cima vira esta lupa.
     [...document.querySelectorAll("#v2Top button")].filter(b => b.textContent.trim() === "Ctrl K").forEach(b => b.remove());
@@ -34247,4 +34284,68 @@ Responda APENAS com um JSON válido (sem markdown):
     } else if (k === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); fechar(); }
   }, true);
   document.addEventListener("pointerdown", e => { if (menu && !menu.contains(e.target)) fechar(); });
+})();
+
+/* 12/12/2026 (Artur): volume automático dentro das máscaras (tireoide, testículo, ovário, útero…).
+   No campo de dimensões, Enter depois do 1º e do 2º número põe " x "; depois do 3º, calcula o volume
+   (elipsoide: 0,523 × a × b × c), preenche o "(volume: [<>] cc)" e segue para o próximo campo.
+   Na linha "Volume total", soma os volumes das linhas acima (lobos + istmo). Sem tokens. */
+(() => {
+  "use strict";
+  if (typeof module !== "undefined" && module.exports) return;
+  const ui = window.tutuV2;
+  if (!ui) return;
+  const D = () => ui.duvidas;
+  const NUM = "\\d+(?:[.,]\\d+)?";
+  const n = s => parseFloat(String(s).replace(",", "."));
+  const fmt = v => (v >= 100 ? v.toFixed(0) : v >= 1 ? v.toFixed(1) : v.toFixed(2)).replace(".", ",").replace(/,0+$|(,\d*?)0+$/, "$1");
+  const par = el => el?.closest?.("p, div, li") || null;
+  const textoAntes = el => { const p = par(el); if (!p) return ""; const r = document.createRange(); r.setStart(p, 0); r.setEndBefore(el); return r.toString(); };
+  const textoDepois = el => { const p = par(el); if (!p) return ""; const r = document.createRange(); r.setStartAfter(el); r.setEnd(p, p.childNodes.length); return r.toString(); };
+  const antesDoVolume = el => /^\s*mm\s*\(?\s*vol(?:ume)?\b/i.test(textoDepois(el));
+  const ehVolume = el => /vol(?:ume)?\s*:?\s*$/i.test(textoAntes(el)) && !/total/i.test(textoAntes(el));
+  const ehTotal = el => /volume\s+total[^:]*:\s*$/i.test(textoAntes(el));
+
+  function volumeDe(txt) {
+    const m = String(txt).match(new RegExp(`(${NUM})\\s*[x×]\\s*(${NUM})\\s*[x×]\\s*(${NUM})\\s*(?:mm)?\\s*$`, "i"));
+    if (!m) return null;
+    const v = 0.523 * n(m[1]) * n(m[2]) * n(m[3]) / 1000;
+    return v > 0 && v < 5000 ? v : null;
+  }
+
+  // Depois que o 122 confirma o campo das dimensões, preenche o volume (e o total, se for a vez dele).
+  function preencherSeguinte(v) {
+    const d = D(); const alvo = d?.ativa?.();
+    if (!alvo || !alvo.isConnected || alvo.textContent.trim()) return;
+    if (v != null && ehVolume(alvo)) {
+      alvo.textContent = fmt(v); d.confirmar(alvo);
+      setTimeout(() => preencherSeguinte(null), 0);
+    } else if (ehTotal(alvo)) {
+      const vols = [...sheet.querySelectorAll("p, div, li")].map(p => p.textContent)
+        .map(t => t.match(/^\s*(?:lobo\s+\S+|istmo)\b.*?vol(?:ume)?\s*:\s*(\d+(?:[.,]\d+)?)/i)).filter(Boolean).map(m => n(m[1]));
+      if (vols.length >= 2) { alvo.textContent = fmt(vols.reduce((a, b) => a + b, 0)); d.confirmar(alvo); }
+    }
+  }
+
+  document.addEventListener("keydown", e => {
+    if (e.key !== "Enter" || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+    const d = D(); const el = d?.editando?.();
+    if (!el || !el.isConnected || !sheet.contains(el)) return;
+    const t = el.textContent.replace(/\s+/g, " ").trim();
+    if (!t) return;
+    // Campo único "[<>] mm (volume: …)": 1 ou 2 números → acrescenta " x " e continua no campo.
+    if (antesDoVolume(el) && new RegExp(`^${NUM}(?:\\s*[x×]\\s*${NUM})?$`, "i").test(t)) {
+      e.preventDefault(); e.stopImmediatePropagation();
+      el.textContent = t + " x ";
+      const r = document.createRange(); r.selectNodeContents(el); r.collapse(false);
+      const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+      return;
+    }
+    // 3º número (campo único, ou o último de "[<>] x [<>] x [<>] mm"): deixa o 122 confirmar e preenche o volume.
+    if (antesDoVolume(el)) {
+      const v = volumeDe(/[x×]/i.test(t) ? t : textoAntes(el) + t);
+      if (v != null) setTimeout(() => preencherSeguinte(v), 0);
+    }
+  }, true);
+  ui.volumeMascara = { volumeDe, fmt };
 })();
