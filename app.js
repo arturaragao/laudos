@@ -1,4 +1,4 @@
-window.__SITE_VERSION__ = "72451fa · 11/12 20:35";
+window.__SITE_VERSION__ = "9afeac5 · 11/12 21:04";
 /* ============ FORMATAÇÃO ============ */
 const FORMAT = {
   font: "Arial", size: "11pt",
@@ -13792,7 +13792,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
           if (!txt) return;
           const grp = group ? group.id + ":" + ri : (tokens.map(k => /^([a-z]+\d+)_/i.exec(k)?.[1]).find(Boolean) || "");
           if (t.junto && paras.length) {
-            paras[paras.length - 1] = paras[paras.length - 1].replace(/[.;]\s*$/, "") + (/^[,;]/.test(txt) ? "" : " ") + txt;
+            paras[paras.length - 1] = paras[paras.length - 1].replace(/[.;]\s*$/, "") + (/^[,;.]/.test(txt) ? "" : " ") + txt;
           } else if (ficha.fraseLinhas || t.paragrafo || !paras.length || txt.includes("\n") || /\n/.test(paras[paras.length - 1]) || grp !== lastGrp) {
             paras.push(txt.replace(/^[,;]\s*/, "").replace(/^./, c => c.toUpperCase()));
           } else paras[paras.length - 1] += " " + txt.replace(/^[,;]\s*/, "").replace(/^./, c => c.toUpperCase());
@@ -13889,6 +13889,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
   function showTab(tab) {
     tabsEl.querySelectorAll("button").forEach(b => b.setAttribute("aria-selected", String(b.dataset.tab === tab)));
     preview.hidden = tab !== "previa"; resumoEl.hidden = tab !== "resumo";
+    if (condutaEl) condutaEl.hidden = tab !== "previa" || !condutaEl.textContent; // 11/12/2026: conduta só na prévia, não no Resumo
   }
   // Conhecimento embutido: texto puro (textContent), listas, tabelas e referências; nada de HTML vindo da ficha.
   function renderResumo(f) {
@@ -13933,14 +13934,14 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
         const base = new Set((result.conclusao || "").split("\n"));
         rec = (comRec.conclusao || "").split("\n").filter(l => l && !base.has(l)).join("\n");
       }
-      condutaEl.textContent = rec; condutaEl.hidden = !rec;
+      condutaEl.textContent = rec; condutaEl.hidden = !rec || preview.hidden;
     }
     status.textContent = result.errors.join("\n");
     insert.disabled = copy.disabled = !!result.errors.length || !result.text.trim();
     const out = outputEl || dialog.querySelector("output");
     if (out) {
-      out.textContent = calculationResults(current, result.values);
-      out.hidden = !out.textContent;
+      // 11/12/2026 (Artur): a faixa de resultados no topo saiu (cortava e repetia a conclusão).
+      out.textContent = ""; out.hidden = true;
     }
   }
   const shouldGroupDims = (a, b) => a && b && a.tipo === "numero" && b.tipo === "numero" && !a.mostrarSe && !b.mostrarSe &&
@@ -13953,15 +13954,24 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
   function ajudaIcone(texto) {
     const q = node("span", "?"); q.className = "leorad-ajuda-q"; q.setAttribute("aria-hidden", "true");
     const t = node("span", texto); t.className = "leorad-ajuda-tip"; t.setAttribute("role", "tooltip");
-    const w = node("span"); w.className = "leorad-ajuda"; w.append(q, t);
+    const w = node("span"); w.className = "leorad-ajuda"; w.dataset.tip = texto; w.append(q, t);
+    // 11/12/2026 (Artur): o balão vai para a raiz do painel ao abrir, com fundo opaco e posição corrigida pela medida real,
+    // para não ficar torto nem sumir quando o botão tem transformação ou rolagem.
     const abre = () => {
       w.classList.add("on");
+      const raiz = w.closest("dialog") || document.body;
+      raiz.querySelectorAll(":scope > .leorad-tip-on").forEach(x => { if (x !== t) x.remove(); });
+      if (t.parentNode !== raiz) raiz.append(t);
+      t.classList.add("leorad-tip-on"); t.style.left = "0px"; t.style.top = "0px";
+      const o = t.getBoundingClientRect();
       const r = q.getBoundingClientRect(), tr = t.getBoundingClientRect(), m = 8;
       const x = Math.min(Math.max(r.left + r.width / 2 - tr.width / 2, m), innerWidth - tr.width - m);
       let y = r.top - tr.height - 6; if (y < m) y = r.bottom + 6;
-      t.style.left = x + "px"; t.style.top = Math.min(y, innerHeight - tr.height - m) + "px";
+      t.style.left = (x - o.left) + "px"; t.style.top = (Math.min(y, innerHeight - tr.height - m) - o.top) + "px";
+      document.addEventListener("mousemove", vigia, true);
     };
-    const fecha = () => w.classList.remove("on");
+    const vigia = e => { if (!w.isConnected || !w.contains(e.target)) fecha(); };
+    const fecha = () => { document.removeEventListener("mousemove", vigia, true); w.classList.remove("on"); t.classList.remove("leorad-tip-on"); if (t.parentNode !== w) w.append(t); };
     w.addEventListener("mouseenter", abre); w.addEventListener("mouseleave", fecha);
     w.addEventListener("click", e => { e.stopPropagation(); e.preventDefault(); w.classList.contains("on") ? fecha() : abre(); });
     return w;
@@ -14252,6 +14262,10 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     insert = button("Inserir no laudo", () => {
       if (!result || insert.disabled) return;
       try {
+        // 11/12/2026 (Artur): exame aberto incompatível com a ferramenta (ex.: TI-RADS com TC de abdome aberta) → salva o
+        // exame aberto e abre o exame certo antes de inserir. Nada é apagado.
+        const troca = window.tutuV2?.exameParaFicha?.(current);
+        if (troca?.trocou) savedRange = null;
         const inSections = insertInSections();
         if (!inSections) {
           if (savedRange && sheet.contains(savedRange.commonAncestorContainer)) {
@@ -14274,6 +14288,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
         status.textContent = inSections ? "Inserido nos Achados e na Conclusão do laudo." : "Inserido no laudo, onde está o cursor.";
         closeOnInsert = false;
         closeDialog();
+        if (troca?.trocou && typeof setStatus === "function") setStatus(`Abri ${troca.nome}${troca.novaAba ? " em nova aba (o exame anterior ficou salvo)" : ""} e inseri a ferramenta.`);
       } catch (_) { status.textContent = "Não foi possível inserir no laudo."; }
     }, "leorad-btn-pri");
     copy = button("Copiar", async () => {
@@ -14286,17 +14301,24 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     const actions = node("div"); actions.className = "leorad-actions"; actions.append(insert, copy);
     actionsEl = actions;
     condutaEl = node("p"); condutaEl.className = "leorad-conduta"; condutaEl.hidden = true;
+    condutaEl.title = "Dois cliques para incluir a conduta no laudo";
+    // 11/12/2026 (Artur): dois cliques na conduta em cinza fazem ela entrar no texto da ferramenta (e daí no laudo).
+    condutaEl.addEventListener("dblclick", e => {
+      e.preventDefault(); getSelection()?.removeAllRanges?.();
+      for (const f of fields(current || {})) if (isCondutaCheck(f)) state[f.id] = true;
+      refresh();
+    });
     const ajudaFixa = node("p"); ajudaFixa.className = "leorad-ajuda-fixa"; ajudaFixa.setAttribute("aria-live", "polite");
     const ajudaDe = el => {
       if (!el || !form.contains(el)) return "";
       const own = el.getAttribute?.("aria-description");
       if (own) return own;
       const fld = el.closest?.(".leorad-field");
-      return fld?.querySelector(":scope > label .leorad-ajuda-tip, :scope > .leorad-check-row label .leorad-ajuda-tip")?.textContent || "";
+      return fld?.querySelector(":scope > label .leorad-ajuda, :scope > .leorad-check-row label .leorad-ajuda")?.dataset.tip || "";
     };
     form.addEventListener("focusin", e => { ajudaFixa.textContent = ajudaDe(e.target); });
     form.addEventListener("focusout", e => { if (!form.contains(e.relatedTarget)) ajudaFixa.textContent = ""; });
-    prevCol.append(prevLabel, tabsEl, preview, condutaEl, resumoEl, status, ajudaFixa, actions, avisoEl);
+    prevCol.append(prevLabel, tabsEl, preview, condutaEl, resumoEl, status, actions, ajudaFixa, avisoEl);
     workspace.append(formCol, prevCol);
 
     search.addEventListener("keydown", e => {
@@ -14495,7 +14517,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
         if (item.aba === "LeoRad") { const lr = node("span", "LeoRad"); lr.className = "leorad-badge leorad-badge-ext"; c.append(lr); }
         return c;
       }
-      const modalidadesDe = m => [...new Set(String(m || "Outras").replace(/PET\/TC/g, "PET-TC").replace(/Angio-/g, "").split("/").map(x => x.trim()).filter(Boolean))];
+      const modalidadesDe = m => [...new Set(String(m || "Outras").replace(/PET\/TC/g, "PET-TC").replace(/Angio-/g, "").replace(/\b(Radiografia|Raio-?X|RX)\b/gi, "RX").split("/").map(x => x.trim()).filter(Boolean))];
       function list() {
         listing.replaceChildren();
         const termos = fold(search.value).split(/\s+/).filter(Boolean);
@@ -14509,24 +14531,24 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
             listing.append(c);
           }
         } else {
+          const ordemMod = ["US", "TC", "RM", "RX", "PET-TC", "PET", "Clínico"];
+          const pos = m => { const i = ordemMod.indexOf(String(m).split(" · ")[0]); return i < 0 ? 99 : i; };
           const areas = new Map();
           for (const item of itens) {
             const a = item.grupo || "Outras";
             if (!areas.has(a)) areas.set(a, new Map());
-            for (const m of modalidadesDe(item.modalidade)) {
-              const mm = areas.get(a); if (!mm.has(m)) mm.set(m, []); mm.get(m).push(item);
-            }
+            // 11/12/2026 (Artur): ferramenta de vários métodos aparece uma vez só, numa linha com todos eles (sem duplicar).
+            const m = modalidadesDe(item.modalidade).sort((x, y) => pos(x) - pos(y)).join(" · ");
+            const mm = areas.get(a); if (!mm.has(m)) mm.set(m, []); mm.get(m).push(item);
           }
-          const ordemMod = ["US", "TC", "RM", "PET-TC", "PET", "Clínico"];
           for (const [a, mods] of [...areas].sort((x, y) => x[0].localeCompare(y[0], "pt"))) {
             const det = node("details"); det.className = "leorad-area"; det.open = arvoreAberta.has(a);
             det.addEventListener("toggle", () => { det.open ? arvoreAberta.add(a) : arvoreAberta.delete(a); });
-            const n = new Set([...mods.values()].flat()).size;
+            const n = [...mods.values()].flat().length;
             const sum = node("summary"); sum.append(node("span", a)); const cnt = node("small", String(n)); cnt.className = "leorad-area-n"; sum.append(cnt);
             det.append(sum);
             const ramos = node("div"); ramos.className = "leorad-ramos";
-            const pos = m => { const i = ordemMod.indexOf(m); return i < 0 ? 99 : i; };
-            for (const [m, lst] of [...mods].sort((x, y) => pos(x[0]) - pos(y[0]) || x[0].localeCompare(y[0], "pt"))) {
+            for (const [m, lst] of [...mods].sort((x, y) => pos(x[0]) - pos(y[0]) || x[0].split(" · ").length - y[0].split(" · ").length || x[0].localeCompare(y[0], "pt"))) {
               const ramo = node("div"); ramo.className = "leorad-ramo";
               const tag = node("span", m); tag.className = "leorad-badge leorad-ramo-mod";
               const folhas = node("div"); folhas.className = "leorad-folhas";
@@ -19285,7 +19307,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     const st = T.authStatus();
     const conectado = T.gh?.conectado ? T.gh.conectado() : Boolean(T.gh?.token);
     if (st.logado) {
-      topBtn.hidden = false;
+      topBtn.hidden = true; // 11/12/2026 (Artur): sem "Sair" no topo (continua em Configurações)
       topBtn.textContent = "Sair";
       topBtn.title = `Conectado como ${st.sessao?.email || "Google"}${st.sessao?.shared ? " (PC compartilhado)" : ""} — clique para sair`;
       topBtn.onclick = () => { T.sairGoogle(); atualizarTopBtn(); renderAuthBox(); };
@@ -19574,6 +19596,87 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     }
   });
 })();
+
+/* Calculadora própria: aneurisma da aorta abdominal (diâmetro e seguimento). Conteúdo escrito a partir das publicações primárias (SVS 2018, ESVS 2024). */
+(globalThis.tutuCalcs ||= []).push({
+  id: "aorta-abdominal", titulo: "Aneurisma da aorta abdominal — diâmetro e seguimento", aba: "Calculadoras", grupo: "Vascular", modalidade: "TC/US/RM",
+  palavras: "aorta abdominal aneurisma aaa ectasia dilatacao diametro infrarrenal suprarrenal justarrenal seguimento cirurgia vascular svs esvs trombo mural",
+  versao: "SVS 2018 (Chaikof EL et al., J Vasc Surg 2018); ESVS 2024 (Wanhainen A et al., Eur J Vasc Endovasc Surg 2024)",
+  aviso: "Meça o maior diâmetro externo (adventícia a adventícia), perpendicular ao eixo do vaso, de preferência em reformatação. Ultrassom tende a medir alguns milímetros a menos que a TC.",
+  secoes: [
+    { id: "a", titulo: "Aorta", campos: [
+      { id: "seg", rotulo: "Segmento", tipo: "select", ajuda: "Relação do colo proximal com as artérias renais.", opcoes: [
+        { valor: "infrarrenal", rotulo: "Infrarrenal", ajuda: "Colo abaixo das artérias renais: forma mais comum." },
+        { valor: "justarrenal", rotulo: "Justarrenal", ajuda: "Começa logo abaixo das renais, sem colo infrarrenal normal." },
+        { valor: "suprarrenal", rotulo: "Suprarrenal", ajuda: "Envolve a origem das artérias renais ou acima." }] },
+      { id: "diam", rotulo: "Diâmetro máximo", tipo: "numero", unidade: "mm", ajuda: "Maior diâmetro externo, perpendicular ao eixo longo da aorta. Aorta abdominal normal costuma medir até 20 mm; aneurisma a partir de 30 mm." },
+      { id: "ext", rotulo: "Extensão longitudinal", tipo: "numero", unidade: "mm" },
+      { id: "colo", rotulo: "Distância às artérias renais", tipo: "numero", unidade: "mm", mostrarSe: { campo: "seg", igual: "infrarrenal" }, ajuda: "Comprimento do colo proximal, útil para planejamento endovascular." },
+      { id: "trombo", rotulo: "Trombo mural", tipo: "select", opcoes: [
+        { valor: "", rotulo: "Sem trombo" },
+        { valor: "parcial", rotulo: "Parcial", ajuda: "Trombo mural excêntrico ou concêntrico, sem ocluir a luz." }] },
+      { id: "iliacas", rotulo: "Extensão às artérias ilíacas comuns", tipo: "check" },
+      { id: "sexo", rotulo: "Sexo", tipo: "select", ajuda: "O limiar de indicação de reparo é menor nas mulheres.", opcoes: [
+        { valor: "M", rotulo: "Masculino" }, { valor: "F", rotulo: "Feminino" }] },
+      { id: "conduta", rotulo: "Incluir recomendação de conduta", tipo: "check" }
+    ] }
+  ],
+  calculos: [
+    { id: "classe", rotulo: "Classificação", tipo: "regras", regras: [
+      { quando: { campo: "diam", minimo: 30 }, resultado: "aneurisma" },
+      { quando: { campo: "diam", minimo: 25 }, resultado: "ectasia" },
+      { quando: { campo: "diam", preenchido: true }, resultado: "normal" }] },
+    { id: "rec", rotulo: "Seguimento", tipo: "regras", regras: [
+      { quando: { todos: [{ campo: "sexo", igual: "F" }, { campo: "diam", minimo: 50 }] }, resultado: "avaliação pela cirurgia vascular para programação de tratamento" },
+      { quando: { campo: "diam", minimo: 55 }, resultado: "avaliação pela cirurgia vascular para programação de tratamento" },
+      { quando: { campo: "diam", minimo: 50 }, resultado: "controle por imagem em 3 a 6 meses e avaliação pela cirurgia vascular" },
+      { quando: { campo: "diam", minimo: 40 }, resultado: "controle por imagem em 12 meses" },
+      { quando: { campo: "diam", minimo: 30 }, resultado: "controle por imagem em 3 anos" },
+      { quando: { campo: "diam", minimo: 25 }, resultado: "controle por imagem em 10 anos" }] }
+  ],
+  frases: [
+    { modelo: "Dilatação aneurismática da aorta abdominal {{seg}}, com diâmetro máximo de {{diam}} mm", quando: { campo: "classe", igual: "aneurisma" } },
+    { modelo: ", extensão longitudinal de {{ext}} mm", junto: true, quando: { campo: "classe", igual: "aneurisma" } },
+    { modelo: ", situada a {{colo}} mm das artérias renais", junto: true, quando: { campo: "classe", igual: "aneurisma" } },
+    { modelo: ", com trombo mural parcial", junto: true, quando: { todos: [{ campo: "classe", igual: "aneurisma" }, { campo: "trombo", igual: "parcial" }] } },
+    { modelo: ", estendendo-se às artérias ilíacas comuns", junto: true, quando: { todos: [{ campo: "classe", igual: "aneurisma" }, { campo: "iliacas", igual: true }] } },
+    { modelo: ".", junto: true, quando: { campo: "classe", igual: "aneurisma" } },
+    { modelo: "Ectasia da aorta abdominal {{seg}}, com diâmetro máximo de {{diam}} mm.", quando: { campo: "classe", igual: "ectasia" } },
+    { modelo: "Aorta abdominal de calibre preservado, com diâmetro máximo de {{diam}} mm.", quando: { campo: "classe", igual: "normal" } }
+  ],
+  conclusao: [
+    { modelo: "Aneurisma da aorta abdominal {{seg}}, com diâmetro máximo de {{diam}} mm.", quando: { campo: "classe", igual: "aneurisma" } },
+    { modelo: "Ectasia da aorta abdominal {{seg}}.", quando: { campo: "classe", igual: "ectasia" } },
+    { modelo: "Segundo as recomendações da Society for Vascular Surgery, sugere-se {{rec}}.", quando: { campo: "conduta", igual: true } }
+  ],
+  resumo: [
+    { titulo: "Definições", itens: [
+      "Aneurisma: diâmetro máximo da aorta abdominal de 30 mm ou mais.",
+      "Ectasia: 25 a 29 mm (alguns usam aumento de até 50% do calibre esperado).",
+      "Medir de adventícia a adventícia, perpendicular ao eixo, no maior diâmetro." ] },
+    { titulo: "Seguimento (SVS 2018)", tabela: { cabecalho: ["Diâmetro", "Conduta"], linhas: [
+      ["25–29 mm", "Controle em 10 anos"],
+      ["30–39 mm", "Controle em 3 anos"],
+      ["40–49 mm", "Controle em 12 meses"],
+      ["50–54 mm", "Controle em 3–6 meses"],
+      ["≥ 55 mm (≥ 50 mm na mulher)", "Avaliar reparo"] ] } },
+    { titulo: "Pegadinhas", itens: [
+      "Crescimento acima de 10 mm por ano ou dor/sensibilidade abdominal também indicam avaliação cirúrgica.",
+      "Descrever trombo mural, extensão às ilíacas e relação com as artérias renais ajuda no planejamento." ] }
+  ],
+  referencias: [
+    "Chaikof EL, Dalman RL, Eskandari MK, et al. The Society for Vascular Surgery practice guidelines on the care of patients with an abdominal aortic aneurysm. J Vasc Surg. 2018;67(1):2-77.",
+    "Wanhainen A, Van Herzeele I, Bastos Goncalves F, et al. European Society for Vascular Surgery (ESVS) 2024 Clinical Practice Guidelines on the Management of Abdominal Aorto-Iliac Artery Aneurysms. Eur J Vasc Endovasc Surg. 2024;67(2):192-331."
+  ],
+  casos: [
+    { entrada: { seg: "infrarrenal", diam: 45, ext: 60, colo: 20, trombo: "parcial", sexo: "M", conduta: true },
+      espera: { classe: "aneurisma", rec: "controle por imagem em 12 meses" },
+      contem: "Dilatação aneurismática da aorta abdominal infrarrenal, com diâmetro máximo de 45 mm, extensão longitudinal de 60 mm, situada a 20 mm das artérias renais, com trombo mural parcial." },
+    { entrada: { seg: "infrarrenal", diam: 52, sexo: "F", conduta: true }, espera: { rec: "avaliação pela cirurgia vascular para programação de tratamento" }, contem: "cirurgia vascular" },
+    { entrada: { seg: "infrarrenal", diam: 27 }, espera: { classe: "ectasia" }, contem: "Ectasia da aorta abdominal infrarrenal" },
+    { entrada: { seg: "infrarrenal", diam: 18 }, espera: { classe: "normal" }, contem: "calibre preservado", naoContem: "Aneurisma" }
+  ]
+});
 
 /* Calculadora própria: AO Spine — fraturas toracolombares (classificação 2013) e escore TL AOSIS. Conteúdo escrito a partir das publicações primárias. */
 {
@@ -20041,7 +20144,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
   const benignaE = ["enostose (ilhota óssea)", "osteoma", "fibroma não ossificante em involução", "displasia óssea esclerosante", "displasia fibrosa (matriz em vidro fosco)", "encondroma"];
   const op = (lista, ajudas = {}) => [{ valor: "", rotulo: "Nenhuma / não sei" }, ...lista.map(v => ({ valor: v, rotulo: v[0].toUpperCase() + v.slice(1), ...(ajudas[v] ? { ajuda: ajudas[v] } : {}) }))];
   (globalThis.tutuCalcs ||= []).push({
-    id: "bonerads", titulo: "Bone-RADS — lesão óssea solitária (TC, RM e radiografia)", aba: "Calculadoras", grupo: "MSK", modalidade: "TC/RM",
+    id: "bonerads", titulo: "Bone-RADS — lesão óssea solitária (TC, RM e radiografia)", aba: "Calculadoras", grupo: "MSK", modalidade: "TC/RM/RX",
     palavras: "bone rads bonerads lesao ossea incidental solitaria litica esclerotica lucente enostose ilhota encondroma displasia fibrosa fibroma nao ossificante hemangioma tumor osseo metastase lodwick margem",
     versao: "Chang CY et al., Skeletal Radiol 2022 (SSR, TC/RM); Caracciolo JT et al., J Am Coll Radiol 2023 (ACR, radiografia)",
     aviso: "TC/RM: só para lesão óssea SOLITÁRIA, INCIDENTAL, em adulto (múltiplas lesões = outra investigação). Radiografia: escore de pontos do ACR para lesão focal (principalmente lítica). Não usar em criança nem para infecção ou fratura de estresse.",
@@ -27114,6 +27217,53 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
   ]
 });
 
+/* Calculadora própria: atenuação do osso trabecular de L1 na TC (triagem oportunista de baixa densidade óssea). Conteúdo escrito a partir das publicações primárias. */
+(globalThis.tutuCalcs ||= []).push({
+  id: "densidade-l1", titulo: "Densidade óssea em L1 na TC (atenuação trabecular)", aba: "Calculadoras", grupo: "MSK", modalidade: "TC",
+  palavras: "densidade ossea l1 osteoporose osteopenia atenuacao trabecular uh hu triagem oportunista densitometria vertebra lombar",
+  versao: "Pickhardt PJ et al., Ann Intern Med 2013",
+  aviso: "Triagem oportunista: não substitui a densitometria (DXA). Meça em ROI oval no osso trabecular do corpo de L1, evitando cortical, ilhota óssea, fratura e plexo venoso basivertebral. Vale para TC com ou sem contraste (kVp de 120).",
+  secoes: [
+    { id: "l1", titulo: "L1", campos: [
+      { id: "uh", rotulo: "Atenuação trabecular de L1", tipo: "numero", unidade: "UH", ajuda: "Média da ROI no corte axial do corpo vertebral de L1. Se L1 tiver fratura ou lesão, use T12 ou L2." },
+      { id: "nivel", rotulo: "Vértebra medida", tipo: "select", opcoes: [
+        { valor: "L1", rotulo: "L1" }, { valor: "T12", rotulo: "T12", ajuda: "Alternativa quando L1 está comprometida." }, { valor: "L2", rotulo: "L2", ajuda: "Alternativa quando L1 está comprometida." }] },
+      { id: "conduta", rotulo: "Incluir recomendação de conduta", tipo: "check" }
+    ] }
+  ],
+  calculos: [
+    { id: "classe", rotulo: "Faixa", tipo: "regras", regras: [
+      { quando: { campo: "uh", maximo: 100 }, resultado: "baixa" },
+      { quando: { campo: "uh", maximo: 160 }, resultado: "intermediária" },
+      { quando: { campo: "uh", preenchido: true }, resultado: "preservada" }] }
+  ],
+  frases: [
+    { modelo: "Atenuação do osso trabecular de {{nivel}} de {{uh}} UH." }
+  ],
+  conclusao: [
+    { modelo: "Atenuação trabecular vertebral reduzida ({{uh}} UH), sugerindo baixa densidade mineral óssea.", quando: { campo: "classe", igual: "baixa" } },
+    { modelo: "Atenuação trabecular vertebral intermediária ({{uh}} UH), podendo corresponder a osteopenia.", quando: { campo: "classe", igual: "intermediária" } },
+    { modelo: "Sugere-se correlação com densitometria óssea.", quando: { todos: [{ campo: "conduta", igual: true }, { campo: "classe", em: ["baixa", "intermediária"] }] } }
+  ],
+  resumo: [
+    { titulo: "Limiares (Pickhardt 2013)", tabela: { cabecalho: ["Atenuação de L1", "Interpretação"], linhas: [
+      ["≤ 100 UH", "Sugere osteoporose (alta especificidade)"],
+      ["101–160 UH", "Intermediária: pode ser osteopenia"],
+      ["> 160 UH", "Densidade preservada (alta sensibilidade para excluir osteoporose)"] ] } },
+    { titulo: "Pegadinhas", itens: [
+      "Contraste aumenta pouco a atenuação; os limiares foram validados com e sem contraste.",
+      "Esclerose degenerativa, ilhota óssea e fratura falseiam a medida: troque de vértebra." ] }
+  ],
+  referencias: [
+    "Pickhardt PJ, Pooler BD, Lauder T, et al. Opportunistic screening for osteoporosis using abdominal computed tomography scans obtained for other indications. Ann Intern Med. 2013;158(8):588-595."
+  ],
+  casos: [
+    { entrada: { uh: 92, nivel: "L1", conduta: true }, espera: { classe: "baixa" }, contem: "Atenuação do osso trabecular de L1 de 92 UH." },
+    { entrada: { uh: 140, nivel: "L1" }, espera: { classe: "intermediária" }, contem: "osteopenia", naoContem: "densitometria" },
+    { entrada: { uh: 190, nivel: "L1" }, espera: { classe: "preservada" }, naoContem: "osteopenia" }
+  ]
+});
+
 /* Calculadora própria: lesão hepática incidental em TC (ACR 2017). Conteúdo escrito a partir da diretriz primária. */
 (globalThis.tutuCalcs ||= []).push({
   id: "inc-figado", titulo: "Lesão hepática incidental em TC — ACR 2017", aba: "Incidentalomas", grupo: "Abdome", modalidade: "TC",
@@ -33854,3 +34004,118 @@ Responda APENAS com um JSON válido (sem markdown):
 
   ui.calcInline = API;
 })(typeof window !== "undefined" ? window : globalThis);
+
+/* 11/12/2026 (Artur): sem painel lateral de ferramentas. Fica só o botão de calculadora (abre o painel flutuante com todas
+   as calculadoras e ferramentas) e, logo abaixo, os ícones de ação. Revisar/Sugestões saem: a conferência local é automática
+   e aparece numa pílula na barra de cima, ao lado das dúvidas. Também escolhe o exame certo ao inserir uma ferramenta. */
+(() => {
+  "use strict";
+  const ui = window.tutuV2; if (!ui?.right) return;
+  const app = ui.app || document.getElementById("tutuApp");
+  const $id = id => document.getElementById(id);
+  const fold = s => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+
+  /* ---------- trilho: só a calculadora ---------- */
+  const calcTab = $id("rightTab1");
+  if (calcTab) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("class", "v2-calc-ico");
+    const p = document.createElementNS(svg.namespaceURI, "path");
+    p.setAttribute("d", "M7 3h10a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM8.5 6.5h7v3h-7zM8.5 13h.01M12 13h.01M15.5 13h.01M8.5 16.5h.01M12 16.5h.01M15.5 16.5h.01");
+    svg.append(p);
+    calcTab.replaceChildren(svg, ui.el("span", {}, "Calculadoras e ferramentas"));
+    calcTab.title = "Calculadoras e ferramentas"; calcTab.setAttribute("aria-label", "Calculadoras e ferramentas");
+    calcTab.removeAttribute("role"); calcTab.removeAttribute("aria-selected");
+  }
+  const panelOrig = ui.panel;
+  ui.panel = name => {
+    if (name === "Calc" || name === "Classificar") { window.leoradEstruturados?.open(); return; }
+    if (name === "Revisar" || name === "Sugestões") return;
+    return panelOrig(name);
+  };
+  // As calculadoras avulsas antigas viraram ferramentas do painel (mesmo conteúdo, aprimorado).
+  const LEGADO = { wash: "adrenal-incidental", fle: "fleischner", renal: "renal-nefrometria", esteatose: "esteatose", osso: "densidade-l1",
+    aorta: "aorta-abdominal", tep: "tep-vd", abc: "vol-hematoma" };
+  ui.calculator = key => LEGADO[key] ? window.leoradEstruturados?.openById?.(LEGADO[key]) : window.leoradEstruturados?.open();
+  if (!app.classList.contains("right-mini")) ui.toggleRight();
+  app.classList.add("v2-sem-lateral");
+
+  /* ---------- status, conferência do Claude e versões vão para baixo da folha ---------- */
+  const sob = ui.el("div", { id: "v2SobLaudo" });
+  const linha = ui.el("div", { class: "v2-sob-linha" });
+  ["status"].forEach(id => $id(id) && linha.append($id(id)));
+  const verWrap = $id("verBtn")?.closest(".ver-wrap"), undo = $id("undoBtn");
+  const acoes = ui.el("span", { class: "v2-sob-acoes" });
+  if (undo) acoes.append(undo); if (verWrap) acoes.append(verWrap);
+  linha.append(acoes);
+  const review = document.querySelector(".review");
+  sob.append(linha); if (review) sob.append(review);
+  $id("laudoBox")?.after(sob);
+  const syncReview = () => { if (review) review.hidden = !$id("reviewBody")?.querySelector("li, button"); };
+  if (review) new MutationObserver(syncReview).observe($id("reviewBody"), { childList: true, subtree: true });
+  syncReview();
+
+  /* ---------- pílula da conferência automática (sem tokens) ---------- */
+  const fmtBar = document.querySelector("#v2Center .fmt-bar") || $id("v2Marcador")?.parentNode;
+  const pill = ui.el("span", { id: "v2Conferencia", role: "group", "aria-label": "Conferência automática", hidden: "" });
+  const lbl = ui.el("b", { "aria-live": "polite" }), txt = ui.el("span", { class: "v2-conf-txt" });
+  let alertas = [], idx = 0;
+  const mostra = () => {
+    pill.hidden = !alertas.length;
+    if (!alertas.length) return;
+    idx = (idx + alertas.length) % alertas.length;
+    const [k, v] = alertas[idx];
+    lbl.textContent = `⚠ ${alertas.length > 1 ? (idx + 1) + "/" + alertas.length : "1"}`;
+    txt.textContent = `${k}: ${v}`;
+    pill.title = "Conferência automática, sem tokens:\n" + alertas.map(([a, b]) => `• ${a}: ${b}`).join("\n");
+  };
+  pill.append(ui.button("‹", () => { idx--; mostra(); }, { "aria-label": "Aviso anterior" }), lbl, txt,
+    ui.button("›", () => { idx++; mostra(); }, { "aria-label": "Próximo aviso" }));
+  pill.addEventListener("mousedown", e => e.preventDefault());
+  fmtBar?.append(pill);
+  const box = $id("alertBox");
+  const ler = () => {
+    try { alertas = typeof localChecks === "function" ? localChecks() : computeAlerts(); } catch (_) { alertas = []; }
+    mostra();
+  };
+  if (box) new MutationObserver(ler).observe(box, { childList: true, subtree: true });
+  setTimeout(ler, 1500);
+
+  /* ---------- exame certo para a ferramenta ---------- */
+  const modDe = s => {
+    const n = fold(s);
+    return /\b(?:tc|angio-?tc|tomografia)\b/.test(n) ? "TC" : /\b(?:rm|angio-?rm|ressonancia)\b/.test(n) ? "RM" :
+      /\b(?:usg|us|ultrassom|ultrassonografia|doppler|ecografia)\b/.test(n) ? "US" : /\b(?:rx|radiografia|raio-?x)\b/.test(n) ? "RX" : "";
+  };
+  const familia = s => {
+    const n = fold(s);
+    return /cranio|encefal|sela|hipofise|cerebr/.test(n) ? "neuro" : /pescoc|tireoid|face|seios|orbita|parotid/.test(n) ? "pescoco" :
+      /obstet|gesta|morfolog|fetal|translucen/.test(n) ? "obst" : /coluna|joelho|ombro|quadril|tornozelo|punho|cotovelo|\bmao\b|\bpe\b|musculo|osso|osse/.test(n) ? "msk" :
+      /mama/.test(n) ? "mama" : "corpo";
+  };
+  const famGrupo = { "Neuro": "neuro", "Cabeça e pescoço": "pescoco", "Obstetrícia": "obst", "MSK": "msk", "Mama": "mama" };
+  const regiao = { "Tórax": "torax pulmao pulmonar mediastino", "Abdome": "abdome abdominal figado rins renal vesicula pancreas baco",
+    "Neuro": "cranio encefalo cerebro", "Cabeça e pescoço": "pescoco tireoide cervical", "MSK": "coluna joelho ombro quadril",
+    "Vascular": "aorta angio doppler arterial venoso", "Obstetrícia": "obstetrica gestacao", "Pelve": "pelve transvaginal utero ovario prostata" };
+  const textoExame = ex => [ex.name, ex.proto, ...(ex.voz || []), ...(ex.groups || [])].join(" ");
+  ui.exameParaFicha = ficha => {
+    try {
+      if (!ficha || typeof EXAMS === "undefined" || typeof current === "undefined") return null;
+      const mods = [...new Set(String(ficha.modalidade || "").replace(/PET\/TC/g, "PET-TC").replace(/Angio-/g, "").split("/")
+        .map(m => m.trim().toUpperCase().replace(/^USG$/, "US").replace(/^RADIOGRAFIA$/, "RX")).filter(m => ["TC", "US", "RM", "RX"].includes(m)))];
+      if (!mods.length) return null;
+      const termos = new Set(fold([ficha.titulo, ficha.palavras, regiao[ficha.grupo] || ""].join(" ")).split(/[^a-z0-9]+/).filter(w => w.length >= 4));
+      const nota = ex => new Set(fold(textoExame(ex)).split(/[^a-z0-9]+/).filter(w => w.length >= 4 && termos.has(w))).size;
+      const famF = famGrupo[ficha.grupo] || "corpo";
+      const cur = current;
+      if (mods.includes(modDe(textoExame(cur))) && (nota(cur) > 0 || familia(textoExame(cur)) === famF)) return null;
+      const cand = EXAMS.filter(e => e.tipo !== "parecer" && mods.includes(modDe(textoExame(e))))
+        .map(e => ({ e, n: nota(e) + (familia(textoExame(e)) === famF ? 1 : 0), ordem: mods.indexOf(modDe(textoExame(e))) }))
+        .filter(x => x.n > 0).sort((a, b) => b.n - a.n || a.ordem - b.ordem);
+      if (!cand.length) return { trocou: false, motivo: "sem máscara compatível" };
+      const antes = ui.activeId?.(), ex = cand[0].e;
+      if (!ui.audioTarget?.(ex)) return { trocou: false, motivo: "não foi possível trocar de exame agora" };
+      return { trocou: true, nome: typeof fullName === "function" ? fullName(ex) : ex.name, novaAba: ui.activeId?.() !== antes };
+    } catch (_) { return null; }
+  };
+})();

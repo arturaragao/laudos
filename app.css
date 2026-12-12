@@ -1739,3 +1739,36 @@ body.tutu-v2:not(.sepia-night) #laudo { background:#ffffff; border-color:transpa
 #v2Marcador { flex-wrap:nowrap; max-width:330px; gap:2px; padding:1px 6px; font-size:11.5px; }
 #v2Marcador .v2-duvida-motivo { max-width:120px; font-size:11px; }
 #v2Marcador button { padding:0 4px; min-width:18px; min-height:18px; font-size:11px; }
+/* 11/12/2026 (Artur): balão do "?" opaco, por cima de tudo e sem roubar o mouse. */
+#leoradDialog .leorad-ajuda-tip.leorad-tip-on { display:block; pointer-events:none; background:var(--paper, #fff); border:1px solid var(--line, #ddd); opacity:1; }
+/* 11/12/2026 (Artur): texto do "?" abaixo de Inserir/Copiar, inteiro, sem rolagem nem corte. */
+#leoradDialog .leorad-ajuda-fixa { min-height:0; max-height:none; overflow:visible; margin-top:2px; }
+#leoradDialog .leorad-ajuda-fixa:empty { display:none; }
+#leoradDialog .leorad-conduta { cursor:pointer; user-select:none; }
+/* 11/12/2026 (Artur): sem barra lateral de ferramentas; só o botão de calculadora (menor) e os ícones de ação logo abaixo. */
+.tutu-v2 #tutuApp.v2-sem-lateral.right-mini { grid-template-columns:var(--v2-left-width,240px) minmax(0,1fr) 50px; }
+.tutu-v2 #tutuApp.v2-sem-lateral.left-mini.right-mini { grid-template-columns:56px minmax(0,1fr) 50px; }
+@media(max-width:1100px) { .tutu-v2 #tutuApp.v2-sem-lateral.right-mini:not(.compact) { grid-template-columns:190px minmax(0,1fr) 50px; } .tutu-v2 #tutuApp.v2-sem-lateral.left-mini.right-mini:not(.compact) { grid-template-columns:56px minmax(0,1fr) 50px; } }
+#tutuApp.v2-sem-lateral #v2Right { padding:10px 4px; }
+#tutuApp.v2-sem-lateral #rightToggle, #tutuApp.v2-sem-lateral #rightTab0, #tutuApp.v2-sem-lateral #rightTab2 { display:none!important; }
+#tutuApp.v2-sem-lateral #rightTabs { background:transparent; padding:0; }
+#tutuApp.v2-sem-lateral #rightTab1 { display:flex; align-items:center; justify-content:center; min-height:36px; border-radius:10px; background:var(--paper); border:1px solid var(--line); }
+#tutuApp.v2-sem-lateral #rightTab1 span { display:none; }
+#rightTab1 .v2-calc-ico { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+#tutuApp.v2-sem-lateral #v2Right > .v2-footer-actions { margin-top:6px!important; }
+#tutuApp.v2-sem-lateral #v2Right > .v2-footer-actions button { min-height:36px; }
+#v2SobLaudo { display:flex; flex-direction:column; gap:6px; margin-top:6px; }
+#v2SobLaudo .v2-sob-linha { display:flex; align-items:center; gap:8px; min-height:0; }
+#v2SobLaudo .v2-sob-linha > #status { flex:1; margin:0; font-size:12px; }
+#v2SobLaudo .v2-sob-acoes { display:flex; gap:4px; margin-left:auto; }
+#v2SobLaudo .v2-sob-acoes .btn { padding:2px 8px; font-size:12px; }
+#v2SobLaudo .review { background:var(--paper); border:1px solid var(--line); border-radius:12px; padding:8px 12px; }
+#v2SobLaudo .review[hidden] { display:none; }
+#v2Conferencia { display:inline-flex; align-items:center; gap:4px; max-width:330px; white-space:nowrap; padding:1px 6px; border-radius:999px; background:color-mix(in srgb, var(--warn, #f2c94c) 22%, var(--paper)); font-size:11.5px; }
+#v2Conferencia[hidden] { display:none; }
+#v2Conferencia .v2-conf-txt { max-width:220px; overflow:hidden; text-overflow:ellipsis; }
+#v2Conferencia button { padding:0 4px; min-height:0; font-size:12px; border:0; background:transparent; }
+/* 11/12/2026 (Artur): sincronia como bolinha (verde ok, amarela pendente, vermelha erro/sem cadastro), como no site Radio. */
+#syncState { font-size:0!important; min-width:0!important; width:9px; height:9px; border-radius:50%; display:inline-block; vertical-align:middle; background:#2fa35a; margin:0 6px; }
+#syncState[data-state="sync"], #syncState[data-state="offline"] { background:#e6b422; }
+#syncState[data-state="semchave"], #syncState[data-state="erro"] { background:#d64545; }
