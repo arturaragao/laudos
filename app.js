@@ -1,4 +1,4 @@
-window.__SITE_VERSION__ = "8edd9e5 · 11/12 23:00";
+window.__SITE_VERSION__ = "6ab05d2 · 11/12 23:03";
 /* ============ FORMATAÇÃO ============ */
 const FORMAT = {
   font: "Arial", size: "11pt",
@@ -34325,6 +34325,47 @@ Responda APENAS com um JSON válido (sem markdown):
     else { const p = par(span); span.replaceWith(document.createTextNode(valor)); p?.normalize(); }
   }
 
+  // Volumes que o site preencheu: se a medida for corrigida depois, o volume acompanha (só se ninguém mexeu nele).
+  const auto = new WeakMap(), autoTotal = new WeakMap();
+  function trocarNumero(p, velho, novo) {
+    const w = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+    for (let n = w.nextNode(); n; n = w.nextNode()) {
+      const re = new RegExp(`(vol(?:ume)?[^:\\d]*:\\s*)${velho.replace(/[.,]/g, "\\$&")}(?!\\d)`, "i");
+      if (re.test(n.nodeValue)) { n.nodeValue = n.nodeValue.replace(re, `$1${novo}`); return true; }
+    }
+    return false;
+  }
+  function recalcular() {
+    const ed = D()?.editando?.();
+    let mudou = 0;
+    for (const p of sheet.querySelectorAll("p, div, li")) {
+      if (ed && par(ed) === p) continue;
+      const velho = auto.get(p);
+      if (velho) {
+        const m = p.textContent.match(new RegExp(`^(.*?)vol(?:ume)?[^:\\d]*:\\s*(${NUM})`, "i"));
+        if (m && m[2] === velho) {
+          const v = volumeDoTexto(m[1] + "volume:");
+          if (v != null && fmt(v) !== velho && trocarNumero(p, velho, fmt(v))) { auto.set(p, fmt(v)); mudou++; }
+        }
+      }
+    }
+    for (const p of sheet.querySelectorAll("p, div, li")) {
+      const velho = autoTotal.get(p); if (!velho) continue;
+      const linhas = [...sheet.querySelectorAll("p, div, li")].filter(q => !q.querySelector("p, div, li"))
+        .filter(q => /^\s*(?:lobo\s+\S+|istmo)\b/i.test(q.textContent));
+      const vols = linhas.map(q => q.textContent.match(/vol(?:ume)?\s*:\s*(\d+(?:[.,]\d+)?)/i)).filter(Boolean).map(m => n(m[1]));
+      const atual = p.textContent.match(/volume\s+total[^:]*:\s*(\d+(?:[.,]\d+)?)/i);
+      if (vols.length >= 2 && atual && atual[1] === velho) {
+        const t = fmt(vols.reduce((a, b) => a + b, 0));
+        if (t !== velho) {
+          const w = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+          for (let x = w.nextNode(); x; x = w.nextNode()) if (x.nodeValue.includes(velho)) { x.nodeValue = x.nodeValue.replace(velho, t); autoTotal.set(p, t); mudou++; break; }
+        }
+      }
+    }
+    if (mudou) { try { scheduleCaseSave(); } catch (_) {} }
+  }
+
   // Preenche todo "(volume: [<>])" cuja linha já tem as três medidas, e o volume total quando os volumes acima estão prontos.
   let ocupado = false;
   function preencherVolumes() {
@@ -34335,10 +34376,12 @@ Responda APENAS com um JSON válido (sem markdown):
       const spans = [...sheet.querySelectorAll(".v2-duvida")].filter(vazio);
       for (const sp of spans) {
         if (D()?.editando?.() === sp) continue;
+        const ed = D()?.editando?.();
+        if (ed && par(ed) === par(sp)) continue; // medida ainda sendo digitada: espera o Enter
         const antes = textoAntes(sp);
         if (/volume\s+total/i.test(antes)) continue;
         const v = volumeDoTexto(antes);
-        if (v != null) { preencher(sp, fmt(v)); feitos++; }
+        if (v != null) { const p = par(sp); preencher(sp, fmt(v)); if (p) auto.set(p, fmt(v)); feitos++; }
       }
       for (const sp of [...sheet.querySelectorAll(".v2-duvida")].filter(vazio)) {
         if (!/volume\s+total[^:]*:\s*$/i.test(textoAntes(sp))) continue;
@@ -34347,7 +34390,7 @@ Responda APENAS com um JSON válido (sem markdown):
         if (linhas.length < 2) continue;
         if (linhas.some(p => [...p.querySelectorAll(".v2-duvida")].some(vazio))) continue; // espera os volumes de cada linha
         const vols = linhas.map(p => p.textContent.match(/vol(?:ume)?\s*:\s*(\d+(?:[.,]\d+)?)/i)).filter(Boolean).map(m => n(m[1]));
-        if (vols.length === linhas.length) { preencher(sp, fmt(vols.reduce((a, b) => a + b, 0))); feitos++; }
+        if (vols.length === linhas.length) { const p = par(sp), t = fmt(vols.reduce((a, b) => a + b, 0)); preencher(sp, t); if (p) autoTotal.set(p, t); feitos++; }
       }
     } finally { ocupado = false; }
     if (feitos) { try { scheduleCaseSave(); } catch (_) {} }
@@ -34387,9 +34430,11 @@ Responda APENAS com um JSON válido (sem markdown):
       return;
     }
     // Depois que o campo é confirmado, preenche o volume da linha (e o total, se for o caso).
-    setTimeout(preencherVolumes, 0);
+    setTimeout(() => { preencherVolumes(); recalcular(); }, 0);
   }, true);
   let timer = null;
-  sheet.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(preencherVolumes, 700); });
+  sheet.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(() => { preencherVolumes(); recalcular(); }, 700); });
+  // Saiu do campo sem Enter (clique, Tab, setas): preenche também.
+  document.addEventListener("selectionchange", () => { clearTimeout(timer); timer = setTimeout(() => { preencherVolumes(); recalcular(); }, 700); });
   ui.volumeMascara = { volumeDoTexto, fmt, preencherVolumes };
 })();
