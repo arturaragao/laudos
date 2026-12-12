@@ -504,7 +504,7 @@
     if (!n || !validarNuvemUrl(n.url, true)) return "";
     const base = typeof location !== "undefined" && (location.hostname === "127.0.0.1" || location.hostname === "localhost" || location.hostname === "arturaragao.github.io")
       ? (location.origin + location.pathname)
-      : "https://arturaragao.github.io/laudos-tutu-site/";
+      : "https://arturaragao.github.io/laudos/";
     return `${base}#nuvem=${encodeURIComponent(n.token)}&nuvemUrl=${encodeURIComponent(n.url)}&ma=${encodeURIComponent(n.modeloAudio)}&mc=${encodeURIComponent(n.modeloConversa)}&th=${encodeURIComponent(n.thinking)}&vm=${encodeURIComponent(n.vozMotor)}&vmd=${encodeURIComponent(n.vozModo)}`;
   }
   async function testarNuvem(){
@@ -1241,7 +1241,7 @@
       ? { laudos: g.nt.frases.filter(e => /Técnica/i.test(e[1])).length, data: brData(g.nt.atualizado), iso: g.nt.atualizado || new Date().toISOString() }
       : { laudos: 0, data: "sem backup importado", iso: new Date().toISOString(), ...fileMeta, ...(b.bank_nt.length ? b.bank_nt_meta : {}) };
     window.BANK_GH = { tc: !!g.tc, nt: !!g.nt };
-    const script = document.createElement("script"); script.src = "app.js?v=8cd3925"; script.charset = "utf-8";
+    const script = document.createElement("script"); script.src = "app.js?v=52e2cc8"; script.charset = "utf-8";
     document.body.append(script);
   })().catch(e => { document.getElementById("status").textContent = e.message; });
 })();
