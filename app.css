@@ -1820,3 +1820,6 @@ body.tutu-v2:not(.sepia-night) #laudo { background:#ffffff; border-color:transpa
 body.tutu-v2, .tutu-v2 #tutuApp, .tutu-v2 button, .tutu-v2 input, .tutu-v2 select, .tutu-v2 textarea { font-family:var(--fonte-radio); }
 #volHint { display:none !important; }
 #tutuApp.compact #v2Left, #tutuApp.compact #v2Right, #tutuApp.compact .v2-left-head { display:none !important; }
+/* 12/12: lupa com <b>+<span> (o trilho apagava o SVG); tamanho do ícone no trilho aberto. */
+#v2Lupa b { display:inline-flex; vertical-align:middle; }
+#tutuApp:not(.right-mini) #v2Lupa .v2-calc-ico { width:15px; height:15px; }

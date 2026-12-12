@@ -1,4 +1,4 @@
-window.__SITE_VERSION__ = "52e2cc8 · 11/12 22:45";
+window.__SITE_VERSION__ = "8edd9e5 · 11/12 23:00";
 /* ============ FORMATAÇÃO ============ */
 const FORMAT = {
   font: "Arial", size: "11pt",
@@ -34197,7 +34197,11 @@ Responda APENAS com um JSON válido (sem markdown):
     const c = document.createElementNS(svg.namespaceURI, "circle");
     c.setAttribute("cx", "10.5"); c.setAttribute("cy", "10.5"); c.setAttribute("r", "6");
     const p = document.createElementNS(svg.namespaceURI, "path"); p.setAttribute("d", "M15 15l5 5");
-    svg.append(c, p); lupa.append(svg);
+    svg.append(c, p);
+    // O trilho troca o conteúdo de todo botão sem <span> (100-v2-shell.js); por isso a 1ª versão da lupa sumia.
+    const ico = document.createElement("b"); ico.setAttribute("aria-hidden", "true"); ico.append(svg);
+    const nome = document.createElement("span"); nome.textContent = "Buscar";
+    lupa.append(ico, nome);
     calcTab.after(lupa);
     // O antigo botão "Ctrl K" da barra de cima vira esta lupa.
     [...document.querySelectorAll("#v2Top button")].filter(b => b.textContent.trim() === "Ctrl K").forEach(b => b.remove());
@@ -34287,44 +34291,82 @@ Responda APENAS com um JSON válido (sem markdown):
 })();
 
 /* 12/12/2026 (Artur): volume automático dentro das máscaras (tireoide, testículo, ovário, útero…).
-   No campo de dimensões, Enter depois do 1º e do 2º número põe " x "; depois do 3º, calcula o volume
-   (elipsoide: 0,523 × a × b × c), preenche o "(volume: [<>] cc)" e segue para o próximo campo.
-   Na linha "Volume total", soma os volumes das linhas acima (lobos + istmo). Sem tokens. */
+   - Campo único "[<>] mm (volume: [<>] cc)": Enter depois do 1º e do 2º número põe " x ".
+   - Três campos "[<>] x [<>] x [<>] mm": digitar as três medidas no primeiro junta os campos.
+   - Assim que a linha tem as três medidas, o "(volume: [<>] cc)" é preenchido (elipsoide 0,523·a·b·c),
+     venha a medida do Enter, de digitação direta ou do ditado; "Volume total" soma lobos + istmo.
+   Correção da 1ª versão: o campo vazio tem o texto "[<>]" e era tratado como já preenchido. Sem tokens. */
 (() => {
   "use strict";
-  if (typeof module !== "undefined" && module.exports) return;
-  const ui = window.tutuV2;
-  if (!ui) return;
-  const D = () => ui.duvidas;
   const NUM = "\\d+(?:[.,]\\d+)?";
   const n = s => parseFloat(String(s).replace(",", "."));
   const fmt = v => (v >= 100 ? v.toFixed(0) : v >= 1 ? v.toFixed(1) : v.toFixed(2)).replace(".", ",").replace(/,0+$|(,\d*?)0+$/, "$1");
+  const vazio = el => { const t = (el?.textContent || "").trim(); return !t || t === "[<>]"; };
+  const RE_DIMS_ANTES_VOL = new RegExp(`(?:^|[^\\d,.x×]\\s*)(${NUM})\\s*[x×]\\s*(${NUM})\\s*[x×]\\s*(${NUM})\\s*(mm|cm)?\\s*\\(?\\s*vol(?:ume)?\\s*(?:estimado)?\\s*(?:de|:)?\\s*$`, "i");
+  function volumeDoTexto(antes) {
+    const m = String(antes).match(RE_DIMS_ANTES_VOL);
+    if (!m) return null;
+    const v = 0.523 * n(m[1]) * n(m[2]) * n(m[3]) / ((m[4] || "mm").toLowerCase() === "cm" ? 1 : 1000);
+    return v > 0 && v < 5000 ? v : null;
+  }
+  if (typeof module !== "undefined" && module.exports) { module.exports = { volumeDoTexto, fmt }; return; }
+  const ui = window.tutuV2;
+  if (!ui) return;
+  const D = () => ui.duvidas;
   const par = el => el?.closest?.("p, div, li") || null;
   const textoAntes = el => { const p = par(el); if (!p) return ""; const r = document.createRange(); r.setStart(p, 0); r.setEndBefore(el); return r.toString(); };
   const textoDepois = el => { const p = par(el); if (!p) return ""; const r = document.createRange(); r.setStartAfter(el); r.setEnd(p, p.childNodes.length); return r.toString(); };
-  const antesDoVolume = el => /^\s*mm\s*\(?\s*vol(?:ume)?\b/i.test(textoDepois(el));
-  const ehVolume = el => /vol(?:ume)?\s*:?\s*$/i.test(textoAntes(el)) && !/total/i.test(textoAntes(el));
-  const ehTotal = el => /volume\s+total[^:]*:\s*$/i.test(textoAntes(el));
+  const antesDoVolume = el => /^\s*(?:mm|cm)?\s*\(?\s*vol(?:ume)?\b/i.test(textoDepois(el));
 
-  function volumeDe(txt) {
-    const m = String(txt).match(new RegExp(`(${NUM})\\s*[x×]\\s*(${NUM})\\s*[x×]\\s*(${NUM})\\s*(?:mm)?\\s*$`, "i"));
-    if (!m) return null;
-    const v = 0.523 * n(m[1]) * n(m[2]) * n(m[3]) / 1000;
-    return v > 0 && v < 5000 ? v : null;
+  function preencher(span, valor) {
+    const d = D();
+    span.textContent = valor;
+    if (d?.ativa?.() === span) d.confirmar(span);
+    else { const p = par(span); span.replaceWith(document.createTextNode(valor)); p?.normalize(); }
   }
 
-  // Depois que o 122 confirma o campo das dimensões, preenche o volume (e o total, se for a vez dele).
-  function preencherSeguinte(v) {
-    const d = D(); const alvo = d?.ativa?.();
-    if (!alvo || !alvo.isConnected || alvo.textContent.trim()) return;
-    if (v != null && ehVolume(alvo)) {
-      alvo.textContent = fmt(v); d.confirmar(alvo);
-      setTimeout(() => preencherSeguinte(null), 0);
-    } else if (ehTotal(alvo)) {
-      const vols = [...sheet.querySelectorAll("p, div, li")].map(p => p.textContent)
-        .map(t => t.match(/^\s*(?:lobo\s+\S+|istmo)\b.*?vol(?:ume)?\s*:\s*(\d+(?:[.,]\d+)?)/i)).filter(Boolean).map(m => n(m[1]));
-      if (vols.length >= 2) { alvo.textContent = fmt(vols.reduce((a, b) => a + b, 0)); d.confirmar(alvo); }
+  // Preenche todo "(volume: [<>])" cuja linha já tem as três medidas, e o volume total quando os volumes acima estão prontos.
+  let ocupado = false;
+  function preencherVolumes() {
+    if (ocupado) return 0;
+    ocupado = true;
+    let feitos = 0;
+    try {
+      const spans = [...sheet.querySelectorAll(".v2-duvida")].filter(vazio);
+      for (const sp of spans) {
+        if (D()?.editando?.() === sp) continue;
+        const antes = textoAntes(sp);
+        if (/volume\s+total/i.test(antes)) continue;
+        const v = volumeDoTexto(antes);
+        if (v != null) { preencher(sp, fmt(v)); feitos++; }
+      }
+      for (const sp of [...sheet.querySelectorAll(".v2-duvida")].filter(vazio)) {
+        if (!/volume\s+total[^:]*:\s*$/i.test(textoAntes(sp))) continue;
+        const linhas = [...sheet.querySelectorAll("p, div, li")].filter(p => !p.querySelector("p, div, li"))
+          .filter(p => /^\s*(?:lobo\s+\S+|istmo)\b/i.test(p.textContent) && /vol(?:ume)?/i.test(p.textContent));
+        if (linhas.length < 2) continue;
+        if (linhas.some(p => [...p.querySelectorAll(".v2-duvida")].some(vazio))) continue; // espera os volumes de cada linha
+        const vols = linhas.map(p => p.textContent.match(/vol(?:ume)?\s*:\s*(\d+(?:[.,]\d+)?)/i)).filter(Boolean).map(m => n(m[1]));
+        if (vols.length === linhas.length) { preencher(sp, fmt(vols.reduce((a, b) => a + b, 0))); feitos++; }
+      }
+    } finally { ocupado = false; }
+    if (feitos) { try { scheduleCaseSave(); } catch (_) {} }
+    return feitos;
+  }
+
+  // "12 x 15 x 20" digitado no 1º de três campos: remove os outros dois campos e os " x " entre eles.
+  function juntarCampos(el) {
+    let s = el.nextSibling, removeu = false;
+    while (s) {
+      const prox = s.nextSibling;
+      if (s.nodeType === 3 && /^\s*[x×]\s*$/i.test(s.nodeValue)) { s.remove(); removeu = true; }
+      else if (s.nodeType === 3 && /^\s*[x×]\s*/i.test(s.nodeValue) && prox?.classList?.contains("v2-duvida")) { s.nodeValue = s.nodeValue.replace(/^\s*[x×]\s*/i, ""); removeu = true; if (!s.nodeValue) s.remove(); }
+      else if (s.nodeType === 1 && s.classList.contains("v2-duvida") && vazio(s)) { s.remove(); removeu = true; }
+      else break;
+      s = prox;
     }
+    if (removeu && el.nextSibling?.nodeType === 3 && !/^\s/.test(el.nextSibling.nodeValue)) el.after(document.createTextNode(" "));
+    return removeu;
   }
 
   document.addEventListener("keydown", e => {
@@ -34332,20 +34374,22 @@ Responda APENAS com um JSON válido (sem markdown):
     const d = D(); const el = d?.editando?.();
     if (!el || !el.isConnected || !sheet.contains(el)) return;
     const t = el.textContent.replace(/\s+/g, " ").trim();
-    if (!t) return;
-    // Campo único "[<>] mm (volume: …)": 1 ou 2 números → acrescenta " x " e continua no campo.
-    if (antesDoVolume(el) && new RegExp(`^${NUM}(?:\\s*[x×]\\s*${NUM})?$`, "i").test(t)) {
+    if (!t || t === "[<>]") return;
+    const tres = new RegExp(`^${NUM}\\s*[x×]\\s*${NUM}\\s*[x×]\\s*${NUM}\\s*(?:mm|cm)?$`, "i").test(t);
+    if (tres && !antesDoVolume(el)) juntarCampos(el);
+    // " x " só no campo único; no 3º de três campos ("[<>] x [<>] x [<>] mm") o número já fecha as medidas.
+    const campoDeVarios = new RegExp(`${NUM}\\s*[x×]\\s*$`, "i").test(textoAntes(el));
+    if (antesDoVolume(el) && !campoDeVarios && new RegExp(`^${NUM}(?:\\s*[x×]\\s*${NUM})?$`, "i").test(t)) {
       e.preventDefault(); e.stopImmediatePropagation();
       el.textContent = t + " x ";
       const r = document.createRange(); r.selectNodeContents(el); r.collapse(false);
       const s = getSelection(); s.removeAllRanges(); s.addRange(r);
       return;
     }
-    // 3º número (campo único, ou o último de "[<>] x [<>] x [<>] mm"): deixa o 122 confirmar e preenche o volume.
-    if (antesDoVolume(el)) {
-      const v = volumeDe(/[x×]/i.test(t) ? t : textoAntes(el) + t);
-      if (v != null) setTimeout(() => preencherSeguinte(v), 0);
-    }
+    // Depois que o campo é confirmado, preenche o volume da linha (e o total, se for o caso).
+    setTimeout(preencherVolumes, 0);
   }, true);
-  ui.volumeMascara = { volumeDe, fmt };
+  let timer = null;
+  sheet.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(preencherVolumes, 700); });
+  ui.volumeMascara = { volumeDoTexto, fmt, preencherVolumes };
 })();
