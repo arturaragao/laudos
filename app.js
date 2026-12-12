@@ -1,4 +1,4 @@
-window.__SITE_VERSION__ = "98b4432 · 11/12 23:11";
+window.__SITE_VERSION__ = "a55187d · 11/12 23:24";
 /* ============ FORMATAÇÃO ============ */
 const FORMAT = {
   font: "Arial", size: "11pt",
@@ -24395,6 +24395,201 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     { entrada: { ccn: 90 }, espera: { alerta: "CCN > 84 mm: datar pela circunferência cefálica" } }
   ]
 });
+
+/* Calculadora própria: Doppler arterial de membro inferior (12/12/2026, pedido do Artur) — estenoses por razão de velocidades, oclusões, ateromatose, stents e ITB. Conteúdo escrito a partir das publicações primárias. */
+{
+  const SEG = [
+    ["afc", "Artéria femoral comum"], ["afp", "Artéria femoral profunda (segmento proximal)"], ["afs", "Artéria femoral superficial"],
+    ["pop", "Artéria poplítea"], ["ta", "Artéria tibial anterior"], ["tp", "Artéria tibial posterior"], ["fib", "Artéria fibular"]];
+  const nome = n => n.replace(" (segmento proximal)", "");
+  const comLado = (n, extra = "") => n.includes("(segmento") ? `${nome(n)} {{lado}}${extra} (segmento proximal)` : `${n} {{lado}}${extra}`;
+  const G50 = "estenose hemodinamicamente significativa (50–69%)", G70 = "estenose hemodinamicamente significativa (≥ 70%)",
+    GM = "estenose sem repercussão hemodinâmica significativa (< 50%)",
+    V50 = "estenose provavelmente ≥ 50% (pela velocidade de pico sistólico)", V70 = "estenose provavelmente ≥ 70% (pela velocidade de pico sistólico)";
+  const S50 = "estenose intra-stent ≥ 50%", S80 = "estenose intra-stent ≥ 80%", S0 = "sem estenose intra-stent significativa";
+  const ONDAS = [{ valor: "trifásico", rotulo: "Trifásico" }, { valor: "bifásico", rotulo: "Bifásico" }, { valor: "monofásico", rotulo: "Monofásico" },
+    { valor: "monofásico com padrão tardus parvus", rotulo: "Tardus parvus" }, { valor: "", rotulo: "—" }];
+  const ONDA_AJ = "Trifásico é o normal em repouso. Bifásico pode ser normal em idosos. Monofásico e tardus parvus indicam doença significativa a montante.";
+  const TERCO = [{ valor: "", rotulo: "—" }, { valor: "na origem", rotulo: "Origem" }, { valor: "no terço proximal", rotulo: "Proximal" },
+    { valor: "no terço médio", rotulo: "Médio" }, { valor: "no terço distal", rotulo: "Distal" }];
+  const campos = (s, i) => {
+    const st = v => ({ campo: s + "_st", igual: v }), stEm = v => ({ campo: s + "_st", em: v });
+    const depois = SEG.slice(i + 1, i + 3).map(([, n]) => ({ valor: "com recanalização na " + nome(n).toLowerCase(), rotulo: nome(n).replace("Artéria ", "") }));
+    return [
+      { id: s + "_st", rotulo: "Situação", tipo: "select", opcoes: [
+        { valor: "normal", rotulo: "Pérvia" }, { valor: "estenose", rotulo: "Estenose" }, { valor: "oclusao", rotulo: "Oclusão" },
+        { valor: "stent", rotulo: "Stent" }, { valor: "nao", rotulo: "Não avaliada" }] },
+      { id: s + "_at", rotulo: "Ateromatose", tipo: "select", opcoes: [{ valor: "", rotulo: "—" },
+        { valor: "incipiente", rotulo: "Incipiente" }, { valor: "difusa", rotulo: "Difusa" }, { valor: "acentuada", rotulo: "Acentuada" }] },
+      { id: s + "_sombra", rotulo: "Sombra acústica das placas prejudica a avaliação da luz", tipo: "check", mostrarSe: { campo: s + "_at", em: ["difusa", "acentuada"] } },
+      { id: s + "_onda", rotulo: "Fluxo (antes da estenose, se houver)", tipo: "select", ajuda: ONDA_AJ, opcoes: ONDAS, mostrarSe: stEm(["normal", "estenose", "stent"]) },
+      { id: s + "_stent", rotulo: "Stent", tipo: "select", mostrarSe: st("stent"), opcoes: [
+        { valor: "pérvio, sem sinais de estenose intra-stent", rotulo: "Pérvio" }, { valor: "com estenose intra-stent", rotulo: "Estenose" }, { valor: "ocluído", rotulo: "Ocluído" }] },
+      { id: s + "_terco", rotulo: "Local", tipo: "select", opcoes: TERCO, mostrarSe: stEm(["estenose", "stent"]) },
+      { id: s + "_vps", rotulo: "VPS na estenose", tipo: "numero", unidade: "cm/s", ajuda: "Maior velocidade no jato, ângulo ≤ 60° com o cursor alinhado ao fluxo.",
+        mostrarSe: { algum: [st("estenose"), { todos: [st("stent"), { campo: s + "_stent", igual: "com estenose intra-stent" }] }] } },
+      { id: s + "_pre", rotulo: "VPS pré-estenótica", tipo: "numero", unidade: "cm/s", ajuda: "Segmento normal 2 a 4 cm antes da estenose. Razão = VPS na estenose / VPS pré-estenótica.",
+        mostrarSe: { algum: [st("estenose"), { todos: [st("stent"), { campo: s + "_stent", igual: "com estenose intra-stent" }] }] } },
+      { id: s + "_pos", rotulo: "Fluxo após a estenose", tipo: "select", opcoes: ONDAS.slice(1).concat([{ valor: "", rotulo: "—" }]).filter((o, k, a) => a.findIndex(x => x.valor === o.valor) === k), mostrarSe: st("estenose"), padrao: "" },
+      { id: s + "_seq", rotulo: "Estenoses sequenciais no segmento", tipo: "check", mostrarSe: st("estenose") },
+      { id: s + "_oc", rotulo: "Extensão da oclusão", tipo: "select", mostrarSe: st("oclusao"), opcoes: [{ valor: "", rotulo: "—" },
+        { valor: "desde a origem", rotulo: "Desde a origem" }, { valor: "a partir do terço proximal", rotulo: "Desde o proximal" },
+        { valor: "a partir do terço médio", rotulo: "Desde o médio" }, { valor: "a partir do terço distal", rotulo: "Desde o distal" },
+        { valor: "em toda a extensão", rotulo: "Toda a extensão" }] },
+      { id: s + "_recan", rotulo: "Recanalização", tipo: "select", mostrarSe: st("oclusao"), opcoes: [{ valor: "", rotulo: "—" },
+        { valor: "com recanalização no terço médio", rotulo: "Terço médio" }, { valor: "com recanalização no terço distal", rotulo: "Terço distal" },
+        ...depois, { valor: "sem recanalização identificada", rotulo: "Não recanaliza" }] },
+      { id: s + "_ronda", rotulo: "Fluxo após a recanalização", tipo: "select", mostrarSe: { todos: [st("oclusao"), { campo: s + "_recan", preenchido: true },
+        { nao: { campo: s + "_recan", igual: "sem recanalização identificada" } }] }, padrao: "", opcoes: [{ valor: "", rotulo: "—" },
+        { valor: "monofásico", rotulo: "Monofásico" }, { valor: "monofásico com padrão tardus parvus", rotulo: "Tardus parvus" }, { valor: "bifásico", rotulo: "Bifásico" }] }
+    ];
+  };
+  const frasesSeg = ([s, n]) => {
+    const st = v => ({ campo: s + "_st", igual: v }), cheio = c => ({ campo: s + "_" + c, preenchido: true }), vazio = c => ({ nao: cheio(c) });
+    const est = { todos: [st("stent"), { campo: s + "_stent", igual: "com estenose intra-stent" }] };
+    return [
+      { modelo: comLado(n) + " pérvia.", quando: { campo: s + "_st", em: ["normal", "estenose"] } },
+      { modelo: comLado(n) + ` com stent {{${s}_terco}}.`, quando: st("stent") },
+      { modelo: comLado(n) + " com stent.", quando: { todos: [st("stent"), vazio("terco")] } },
+      { modelo: comLado(n) + ` ocluída {{${s}_oc}}.`, quando: st("oclusao") },
+      { modelo: comLado(n) + " ocluída.", quando: { todos: [st("oclusao"), vazio("oc")] } },
+      { modelo: comLado(n) + " não caracterizada adequadamente.", quando: st("nao") },
+      { junto: true, modelo: `, com ateromatose {{${s}_at}}.` },
+      { junto: true, modelo: ", cuja sombra acústica prejudica a avaliação da luz.", quando: { campo: s + "_sombra", igual: true } },
+      { junto: true, modelo: `, {{${s}_stent}}.` },
+      { junto: true, modelo: ", sem estenoses hemodinamicamente significativas.", quando: st("normal") },
+      { junto: true, modelo: `, com fluxo {{${s}_onda}}.` },
+      { junto: true, modelo: `, {{${s}_recan}}.` },
+      { junto: true, modelo: `, com fluxo {{${s}_ronda}} após a recanalização.` },
+      { junto: true, modelo: `. Estenose {{${s}_terco}}.`, quando: st("estenose") },
+      { junto: true, modelo: ". Estenose.", quando: { todos: [st("estenose"), vazio("terco")] } },
+      { junto: true, modelo: `, com velocidade de pico sistólico de {{${s}_vps}} cm/s.` },
+      { junto: true, modelo: `, razão de velocidades de {{${s}_rv}} em relação ao segmento pré-estenótico ({{${s}_pre}} cm/s).` },
+      { junto: true, modelo: `, compatível com {{${s}_grau}}.`, quando: st("estenose") },
+      { junto: true, modelo: `, compatível com {{${s}_stg}}.`, quando: est },
+      { junto: true, modelo: `, com fluxo {{${s}_pos}} a jusante.` },
+      { junto: true, modelo: ". Há outras estenoses sequenciais neste segmento.", quando: { campo: s + "_seq", igual: true } }
+    ];
+  };
+  const conclSeg = ([s, n]) => {
+    const st = v => ({ campo: s + "_st", igual: v }), cheio = c => ({ campo: s + "_" + c, preenchido: true }), vazio = c => ({ nao: cheio(c) });
+    const N = comLado(n);
+    return [
+      { modelo: `${N}: {{${s}_grau}} {{${s}_terco}}.`, quando: st("estenose") },
+      { modelo: `${N}: {{${s}_grau}}.`, quando: { todos: [st("estenose"), vazio("terco")] } },
+      { modelo: `${N}: oclusão {{${s}_oc}}, {{${s}_recan}}.`, quando: st("oclusao") },
+      { modelo: `${N}: oclusão {{${s}_oc}}.`, quando: { todos: [st("oclusao"), vazio("recan")] } },
+      { modelo: `${N}: oclusão, {{${s}_recan}}.`, quando: { todos: [st("oclusao"), vazio("oc")] } },
+      { modelo: `${N}: oclusão.`, quando: { todos: [st("oclusao"), vazio("oc"), vazio("recan")] } },
+      { modelo: `${N}: stent pérvio, sem estenose significativa.`, quando: { todos: [st("stent"), { campo: s + "_stent", igual: "pérvio, sem sinais de estenose intra-stent" }] } },
+      { modelo: `${N}: {{${s}_stg}}.`, quando: { todos: [st("stent"), { campo: s + "_stent", igual: "com estenose intra-stent" }] } },
+      { modelo: `${N}: oclusão do stent.`, quando: { todos: [st("stent"), { campo: s + "_stent", igual: "ocluído" }] } },
+      { modelo: `${N}: não caracterizada adequadamente.`, quando: st("nao") },
+      { modelo: `Avaliação limitada da ${N.replace(/^A/, "a")} pela sombra acústica das placas ateromatosas.`, quando: { campo: s + "_sombra", igual: true } }
+    ];
+  };
+  const regrasGrau = s => [
+    { quando: { campo: s + "_rv", minimo: 4 }, resultado: G70 },
+    { quando: { campo: s + "_rv", minimo: 2 }, resultado: G50 },
+    { quando: { campo: s + "_rv", menor: 2 }, resultado: GM },
+    { quando: { campo: s + "_vps", minimo: 400 }, resultado: V70 },
+    { quando: { campo: s + "_vps", minimo: 200 }, resultado: V50 },
+    { quando: { campo: s + "_vps", menor: 200 }, resultado: GM }];
+  const regrasStent = s => [
+    { quando: { todos: [{ campo: s + "_vps", minimo: 275 }, { campo: s + "_rv", minimo: 3.5 }] }, resultado: S80 },
+    { quando: { todos: [{ campo: s + "_vps", minimo: 190 }, { campo: s + "_rv", minimo: 1.5 }] }, resultado: S50 },
+    { quando: { algum: [{ campo: s + "_vps", preenchido: true }, { campo: s + "_rv", preenchido: true }] }, resultado: S0 }];
+  const SIGN = [G50, G70, V50, V70];
+  const alterado = { algum: SEG.flatMap(([s]) => [{ campo: s + "_st", igual: "oclusao" }, { campo: s + "_grau", em: SIGN },
+    { campo: s + "_stg", em: [S50, S80] }, { campo: s + "_stent", igual: "ocluído" }]) };
+  const algumAt = v => ({ algum: SEG.map(([s]) => ({ campo: s + "_at", igual: v })) });
+  const tardoAFC = { campo: "afc_onda", em: ["monofásico", "monofásico com padrão tardus parvus"] };
+
+  (globalThis.tutuCalcs ||= []).push({
+    fraseLinhas: true, id: "doppler-arterial-mmii", titulo: "Doppler arterial de membro inferior — estenoses, oclusões, ateromatose, stent e ITB", aba: "Plantão", grupo: "Vascular", modalidade: "US",
+    palavras: "doppler arterial membro inferior mmii mmi daop doenca arterial obstrutiva periferica estenose oclusao recanalizacao razao velocidades vps pico sistolico trifasico bifasico monofasico tardus parvus ateromatose placa sombra stent intra-stent femoral comum profunda superficial poplitea tibial anterior posterior fibular itb indice tornozelo braquial claudicacao",
+    versao: "Razão de velocidades (Cossman 1989; Ranke 1992), stent da AFS (Baril 2009), ITB (Aboyans 2012)",
+    aviso: "Um membro por vez: escolha o lado e insira; para o outro lado, troque o lado e insira de novo. Os graus por razão de velocidades valem para estenoses focais em artérias nativas; em estenoses sequenciais, oclusões a montante ou baixo débito, a razão pode subestimar o grau. A razão não se aplica a enxertos venosos.",
+    secoes: [
+      { id: "g", titulo: "Exame", campos: [
+        { id: "lado", rotulo: "Lado", tipo: "select", opcoes: [{ valor: "direita", rotulo: "Direito" }, { valor: "esquerda", rotulo: "Esquerdo" }] }] },
+      ...SEG.map(([s, n], i) => ({ id: "s_" + s, titulo: n, campos: campos(s, i) })),
+      { id: "itb", titulo: "Índice tornozelo-braquial (opcional)", campos: [
+        { id: "pas_tor", rotulo: "PAS no tornozelo (maior entre tibial posterior e pediosa)", tipo: "numero", unidade: "mmHg" },
+        { id: "pas_br", rotulo: "PAS braquial (maior dos dois braços)", tipo: "numero", unidade: "mmHg" }] }
+    ],
+    calculos: [
+      { id: "lado_m", tipo: "regras", regras: [{ quando: { campo: "lado", igual: "esquerda" }, resultado: "esquerdo" }], padrao: "direito" },
+      ...SEG.flatMap(([s, n]) => [
+        { id: s + "_rv", rotulo: "Razão " + nome(n).replace("Artéria ", ""), tipo: "formula", formula: `round(${s}_vps / ${s}_pre, 1)`, entradas: [s + "_vps", s + "_pre"], precisao: 1 },
+        { id: s + "_grau", tipo: "regras", regras: regrasGrau(s), padrao: "estenose de grau não quantificado" },
+        { id: s + "_stg", tipo: "regras", regras: regrasStent(s) }]),
+      { id: "at_max", tipo: "regras", regras: [{ quando: algumAt("acentuada"), resultado: "acentuada" }, { quando: algumAt("difusa"), resultado: "difusa" }, { quando: algumAt("incipiente"), resultado: "incipiente" }] },
+      { id: "itb_v", rotulo: "ITB", tipo: "formula", formula: "round(pas_tor / pas_br, 2)", entradas: ["pas_tor", "pas_br"], precisao: 2 },
+      { id: "itb_cls", tipo: "regras", regras: [
+        { quando: { campo: "itb_v", maior: 1.4 }, resultado: "elevado (> 1,40), sugerindo artérias pouco compressíveis (calcificação); não exclui doença obstrutiva" },
+        { quando: { campo: "itb_v", minimo: 1 }, resultado: "normal" },
+        { quando: { campo: "itb_v", minimo: 0.91 }, resultado: "limítrofe" },
+        { quando: { campo: "itb_v", minimo: 0.7 }, resultado: "reduzido, compatível com doença arterial obstrutiva periférica leve" },
+        { quando: { campo: "itb_v", minimo: 0.4 }, resultado: "reduzido, compatível com doença arterial obstrutiva periférica moderada" },
+        { quando: { campo: "itb_v", preenchido: true }, resultado: "acentuadamente reduzido, compatível com doença arterial obstrutiva periférica grave" }] }
+    ],
+    frases: [
+      ...SEG.flatMap(frasesSeg),
+      { modelo: "Índice tornozelo-braquial de {{itb_v}} (PAS no tornozelo de {{pas_tor}} mmHg e braquial de {{pas_br}} mmHg)." }
+    ],
+    conclusao: [
+      { modelo: "Sem sinais de estenoses hemodinamicamente significativas ou oclusões no sistema arterial do membro inferior {{lado_m}}.", quando: { nao: alterado } },
+      { modelo: "Ateromatose {{at_max}} do sistema arterial do membro inferior {{lado_m}}." },
+      ...SEG.flatMap(conclSeg),
+      { modelo: "Fluxo monofásico na artéria femoral comum {{lado}}, sugerindo doença hemodinamicamente significativa a montante (eixo aortoilíaco).", quando: tardoAFC },
+      { modelo: "Índice tornozelo-braquial {{itb_cls}}." }
+    ],
+    resumo: [
+      { titulo: "Grau da estenose em artéria nativa", tabela: { cabecalho: ["Grau", "Razão de velocidades (VPS estenose / pré)", "VPS isolada (se sem razão)"], linhas: [
+        ["< 50%", "< 2", "< 200 cm/s"], ["50–69%", "2 a < 4 (≈ dobra a VPS)", "≥ 200 cm/s"], ["≥ 70%", "≥ 4", "≥ 400 cm/s"],
+        ["Oclusão", "Sem fluxo no segmento; colaterais na entrada e na saída", "—"]] } },
+      { titulo: "Como medir", itens: [
+        "VPS pré-estenótica: segmento normal 2 a 4 cm antes da estenose. VPS na estenose: o maior valor dentro do jato, logo após o ponto mais estreito.",
+        "Ângulo de insonação ≤ 60°, com o cursor paralelo ao jato; ângulo maior superestima a velocidade.",
+        "Turbilhonamento e espectro alargado logo depois da estenose reforçam que ela é significativa.",
+        "Estenoses sequenciais: meça a razão em cada uma, tomando como pré o segmento normal mais próximo antes de cada estenose." ] },
+      { titulo: "Morfologia da onda", itens: [
+        "Trifásica: normal em repouso (pico sistólico, refluxo protodiastólico e componente anterógrado tardio).",
+        "Bifásica: perda do componente tardio; pode ser normal em idosos ou após exercício.",
+        "Monofásica: perda do refluxo diastólico; distal a estenose significativa ou oclusão, ou por vasodilatação (hiperemia, infecção).",
+        "Tardus parvus: subida lenta e pico baixo e arredondado; indica obstrução significativa a montante.",
+        "Fluxo monofásico já na femoral comum sugere doença aortoilíaca: comente e considere avaliar o eixo ilíaco." ] },
+      { titulo: "Stent da artéria femoral superficial (Baril 2009)", tabela: { cabecalho: ["Estenose intra-stent", "VPS", "Razão"], linhas: [
+        ["≥ 50%", "≥ 190 cm/s", "≥ 1,5"], ["≥ 80%", "≥ 275 cm/s", "≥ 3,5"]] } },
+      { titulo: "Índice tornozelo-braquial (Aboyans 2012)", tabela: { cabecalho: ["ITB", "Interpretação"], linhas: [
+        ["> 1,40", "Artérias pouco compressíveis (calcificação); não exclui DAOP"], ["1,00–1,40", "Normal"], ["0,91–0,99", "Limítrofe"],
+        ["0,70–0,90", "DAOP leve"], ["0,40–0,69", "DAOP moderada"], ["< 0,40", "DAOP grave"]] } },
+      { titulo: "O que não pode faltar no laudo", itens: [
+        "Para cada estenose: artéria, segmento (terço), grau, e a onda antes e depois.",
+        "Para cada oclusão: onde começa, extensão e onde recanaliza, com a onda após a recanalização.",
+        "Ateromatose (incipiente, difusa ou acentuada) e se a sombra das placas limitou a avaliação de algum segmento.",
+        "Stents: pérvio ou não, e se há estenose intra-stent ou nas bordas." ] }
+    ],
+    referencias: [
+      "Cossman DV, Ellison JE, Wagner WH, et al. Comparison of contrast arteriography to arterial mapping with color-flow duplex imaging in the lower extremities. J Vasc Surg. 1989;10(5):522-529.",
+      "Ranke C, Creutzig A, Alexander K. Duplex scanning of the peripheral arteries: correlation of the peak velocity ratio with angiographic diameter reduction. Ultrasound Med Biol. 1992;18(5):433-440.",
+      "Baril DT, Rhee RY, Kim J, et al. Duplex criteria for determination of in-stent stenosis after angioplasty and stenting of the superficial femoral artery. J Vasc Surg. 2009;49(1):133-139.",
+      "Aboyans V, Criqui MH, Abraham P, et al. Measurement and interpretation of the ankle-brachial index. Circulation. 2012;126(24):2890-2909."
+    ],
+    casos: [
+      { entrada: { lado: "direita" }, contem: "Artéria femoral comum direita pérvia, sem estenoses hemodinamicamente significativas, com fluxo trifásico.",
+        naoContem: "Ateromatose" },
+      { entrada: { lado: "esquerda", afs_st: "estenose", afs_at: "difusa", afs_terco: "no terço médio", afs_vps: 250, afs_pre: 100, afs_pos: "monofásico" },
+        espera: { afs_rv: 2.5, afs_grau: G50, at_max: "difusa", lado_m: "esquerdo" },
+        contem: "Artéria femoral superficial esquerda: estenose hemodinamicamente significativa (50–69%) no terço médio.", naoContem: "Sem sinais de estenoses" },
+      { entrada: { pop_st: "oclusao", pop_oc: "a partir do terço médio", pop_recan: "com recanalização na artéria tibial anterior", pop_ronda: "monofásico com padrão tardus parvus" },
+        contem: "Artéria poplítea direita: oclusão a partir do terço médio, com recanalização na artéria tibial anterior." },
+      { entrada: { afs_st: "stent", afs_stent: "com estenose intra-stent", afs_vps: 300, afs_pre: 80, pas_tor: 80, pas_br: 130 },
+        espera: { afs_stg: S80, itb_v: 0.62 }, contem: "Índice tornozelo-braquial reduzido, compatível com doença arterial obstrutiva periférica moderada." }
+    ]
+  });
+}
 
 /* Calculadora própria: massa anexial incidental em TC/RM (ACR 2020). Conteúdo escrito a partir da diretriz primária. */
 (globalThis.tutuCalcs ||= []).push({
