@@ -1,4 +1,4 @@
-window.__SITE_VERSION__ = "07d61ea · 15/12 11:55";
+window.__SITE_VERSION__ = "9e9766e · 15/12 16:30";
 /* ============ FORMATAÇÃO ============ */
 const FORMAT = {
   font: "Arial", size: "11pt",
@@ -1455,76 +1455,41 @@ function laudoLimpoClone(){
   tmp.querySelectorAll("font").forEach(f => f.replaceWith(...f.childNodes));
   return tmp;
 }
-function clipboardHtml(){
+/* Modelo do laudo para colar no PACS: parágrafos com alinhamento, fonte, lista e trechos (negrito,
+   itálico, sublinhado). Gera o HTML (o editor do PACS só aceita HTML ou texto na colagem) e o RTF. */
+function laudoModelo(){
   const tmp = laudoLimpoClone();
-  tmp.querySelectorAll("[style]").forEach(n => { n.style.removeProperty("font-family"); n.style.removeProperty("font-size"); if (!n.getAttribute("style").trim()) n.removeAttribute("style"); });
-  /* listas viram parágrafos "1. texto" / "• texto" (o PACS perde ou duplica a numeração de <ol>); igual ao texto simples */
-  tmp.querySelectorAll("ol,ul").forEach(l => { let n = 0;
-    l.replaceWith(...[...l.children].filter(li => li.nodeName === "LI").map(li => {
-      const p = document.createElement("p"), a = li.style.textAlign || l.style.textAlign; if (a) p.style.textAlign = a;
-      li.querySelectorAll("div,p").forEach(x => x.replaceWith(...x.childNodes));
-      p.append((l.nodeName === "OL" ? ++n + ". " : "• "), ...li.childNodes); return p; })); });
-  tmp.querySelectorAll("span:not([style]):not([class])").forEach(x => x.replaceWith(...x.childNodes));
-  /* PACS (editor tipo TX Text Control) ignora "margin:0" abreviado e põe espaço antes/depois do parágrafo:
-     margens por extenso em pt; linha vazia com <br> virava duas linhas, então vai com &nbsp;. */
-  const cpStyle = `margin-top:0pt;margin-bottom:0pt;margin-left:0pt;margin-right:0pt;text-indent:0pt;line-height:normal;font-family:${FORMAT.font},Helvetica,sans-serif;font-size:${FORMAT.size}`;
-  tmp.querySelectorAll("p,div,li").forEach(n => {
-    const a = n.style.textAlign, f = alParts("|" + (n.getAttribute("data-fonte") || ""));
-    n.setAttribute("style", cpStyle + (a ? ";text-align:" + a : "") + (f.fn ? `;font-family:${f.fn},Helvetica,sans-serif;font-size:${f.fs}pt` : ""));
-    n.removeAttribute("data-fonte");
-    if (n.tagName !== "LI" && !n.querySelector("p,div,ul,ol,img") && !n.textContent.replace(/ /g, " ").trim()) n.innerHTML = "&nbsp;";
-  });
-  return `<div style="font-family:${FORMAT.font},Helvetica,sans-serif;font-size:${FORMAT.size}">${tmp.innerHTML}</div>`;
-}
-/* RTF para o editor do PACS (TX Text Control): formato nativo dele, então negrito, sublinhado,
-   fonte, parágrafos sem espaçamento e lista numerada real chegam exatos (o HTML chegava desconfigurado).
-   A página não consegue pôr RTF na área de transferência: o texto vai à ponte local (só em memória)
-   e o Protocolos PACS cola em RTF. Tudo ASCII (acentos em \uN). */
-function clipboardRtf(){
-  const tmp = laudoLimpoClone();
-  const fontes = [], fi = nome => { const k = fontes.indexOf(nome); return k >= 0 ? k : fontes.push(nome) - 1; };
-  const fBase = fi(FORMAT.font), szBase = Math.round(parseFloat(FORMAT.size) * 2) || 22;
-  const esc = t => t.replace(/[\\{}]/g, m => "\\" + m).replace(/ /g, "\\~").replace(/\t/g, "\\tab ")
-    .replace(/[^\x20-\x7e]/g, ch => { const c = ch.charCodeAt(0); return c > 127 ? "\\u" + (c > 32767 ? c - 65536 : c) + "?" : ""; });
-  const listas = [];   // cada <ol>/<ul> vira uma lista própria (numeração recomeça em 1)
+  const listas = [], pars = [];
   const BLOCO = /^(P|DIV|LI|H[1-6]|BLOCKQUOTE|OL|UL)$/;
   const fmt = (n, h) => {
     const st = n.style || {}, tag = n.nodeName, o = { ...h };
-    if (/^(B|STRONG|H[1-6])$/.test(tag) || /^(bold|[6-9]00)$/.test(st.fontWeight || "")) o.b = true;
-    if (/^(normal|[1-5]00)$/.test(st.fontWeight || "")) o.b = false;
+    if (/^(B|STRONG|H[1-6])$/.test(tag) || /^(bold|bolder|[6-9]00)$/.test(st.fontWeight || "")) o.b = true;
+    if (/^(normal|lighter|[1-5]00)$/.test(st.fontWeight || "")) o.b = false;
     if (/^(I|EM)$/.test(tag) || st.fontStyle === "italic") o.i = true;
     const td = (st.textDecoration || "") + " " + (st.textDecorationLine || "");
     if (tag === "U" || /underline/.test(td)) o.u = true;
     if (/\bnone\b/.test(td)) o.u = false;
     return o;
   };
-  const run = (txt, h) => { if (!txt) return ""; const cw = (h.b ? "\\b" : "") + (h.i ? "\\i" : "") + (h.u ? "\\ul" : ""); return "{" + (cw ? cw + " " : "") + esc(txt) + "}"; };
-  const inline = (n, h) => {
-    let out = "";
+  const runs = (n, h, out) => {
     for (const c of n.childNodes) {
-      if (c.nodeType === 3) out += run(c.nodeValue.replace(/[\r\n]+/g, " "), h);
+      if (c.nodeType === 3) { const t = c.nodeValue.replace(/[\r\n]+/g, " "); if (t) out.push({ t, h }); }
       else if (c.nodeType === 1) {
-        if (c.nodeName === "BR") out += "\\line ";
-        else if (!BLOCO.test(c.nodeName)) out += inline(c, fmt(c, h));
+        if (c.nodeName === "BR") out.push({ br: true });
+        else if (!BLOCO.test(c.nodeName)) runs(c, fmt(c, h), out);
       }
     }
     return out;
   };
-  const AL = { center: "\\qc", right: "\\qr", justify: "\\qj" };
-  const pars = [];
   const par = (n, h, lista) => {
     const f = alParts("|" + (n.getAttribute && n.getAttribute("data-fonte") || ""));
-    const fn = f.fn ? fi(f.fn) : fBase, fs = f.fs ? Math.round(parseFloat(f.fs) * 2) : szBase;
-    let pre = "\\pard\\plain\\sb0\\sa0\\sl0\\slmult0\\li0\\ri0\\fi0" + (AL[(n.style && n.style.textAlign) || ""] || "\\ql");
-    let marca = "";
-    if (lista) {
-      pre += "\\li360\\fi-360\\ls" + lista.ls + "\\ilvl0";
-      marca = "{\\listtext\\pard\\plain\\f" + fn + "\\fs" + fs + " " + (lista.num ? ++lista.n + "." : "\\u8226?") + "\\tab}";
-    }
-    pars.push(pre + "\\f" + fn + "\\fs" + fs + " " + marca + inline(n, h).replace(/(\\line )+$/, "") + "\\par");   // <br> final não é linha extra
+    const r = runs(n, h, []);
+    while (r.length && r[r.length - 1].br) r.pop();          // <br> final não é linha extra
+    pars.push({ al: (n.style && n.style.textAlign) || "", fn: f.fn || FORMAT.font, fs: f.fs ? parseFloat(f.fs) : parseFloat(FORMAT.size) || 11,
+      lista, num: lista ? ++lista.n : 0, runs: r });
   };
   const blocos = (n, h, lista) => {
-    let solto = null;   // texto direto dentro de um bloco que também tem blocos filhos
+    let solto = null;
     const fechar = () => { if (solto) { par(solto, h, lista); solto = null; } };
     for (const c of n.childNodes) {
       if (c.nodeType === 1 && (c.nodeName === "OL" || c.nodeName === "UL")) {
@@ -1546,13 +1511,60 @@ function clipboardRtf(){
     fechar();
   };
   blocos(tmp, {}, null);
+  return { pars, listas };
+}
+/* HTML para o editor do PACS: cada trecho com fonte, tamanho, cor e negrito/itálico/sublinhado EXPLÍCITOS
+   (sem isso o texto herda o estilo do modelo do PACS: Arial 10 negrito vermelho); parágrafos sem
+   espaçamento por extenso em pt; listas <ol>/<ul> limpas (só trechos dentro do <li>). */
+function clipboardHtml(){
+  const { pars } = laudoModelo();
+  const e = t => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/ /g, "&nbsp;");
+  const MARG = "margin-top:0pt;margin-bottom:0pt;margin-right:0pt;text-indent:0pt;line-height:normal";
+  const st = (p, h) => `font-family:'${p.fn}';font-size:${p.fs}pt;color:#000000;font-weight:${h.b ? "bold" : "normal"};font-style:${h.i ? "italic" : "normal"};text-decoration:${h.u ? "underline" : "none"}`;
+  const corpo = p => {
+    const r = p.runs.map(x => {
+      if (x.br) return "<br>";
+      let t = e(x.t); if (x.h.u) t = `<u>${t}</u>`; if (x.h.i) t = `<i>${t}</i>`; if (x.h.b) t = `<b>${t}</b>`;
+      return `<span style="${st(p, x.h)}">${t}</span>`;
+    }).join("");
+    return r || `<span style="${st(p, {})}">&nbsp;</span>`;
+  };
+  const al = p => ";text-align:" + (p.al || "left");
+  let out = "", aberta = null;
+  for (const p of pars) {
+    if (aberta && p.lista !== aberta) { out += aberta.num ? "</ol>" : "</ul>"; aberta = null; }
+    if (p.lista) {
+      if (!aberta) { aberta = p.lista; out += `<${aberta.num ? "ol" : "ul"} style="${MARG};margin-left:0pt;padding-left:18pt">`; }
+      out += `<li style="${MARG};margin-left:0pt${al(p)}">${corpo(p)}</li>`;
+    } else out += `<p style="${MARG};margin-left:0pt${al(p)}">${corpo(p)}</p>`;
+  }
+  if (aberta) out += aberta.num ? "</ol>" : "</ul>";
+  const p0 = pars[0] || { fn: FORMAT.font, fs: parseFloat(FORMAT.size) || 11 };
+  return `<div style="font-family:'${p0.fn}';font-size:${p0.fs}pt;color:#000000">${out}</div>`;
+}
+/* RTF do mesmo modelo (guardado: o editor do PACS ignora RTF na colagem; útil para outros destinos). */
+function clipboardRtf(){
+  const { pars, listas } = laudoModelo();
+  const fontes = [], fi = nome => { const k = fontes.indexOf(nome); return k >= 0 ? k : fontes.push(nome) - 1; };
+  fi(FORMAT.font);
+  const esc = t => t.replace(/[\\{}]/g, m => "\\" + m).replace(/ /g, "\\~").replace(/\t/g, "\\tab ")
+    .replace(/[^\x20-\x7e]/g, ch => { const c = ch.charCodeAt(0); return c > 127 ? "\\u" + (c > 32767 ? c - 65536 : c) + "?" : ""; });
+  const AL = { center: "\\qc", right: "\\qr", justify: "\\qj" };
+  const linhas = pars.map(p => {
+    const fn = fi(p.fn), fs = Math.round(p.fs * 2);
+    let pre = "\\pard\\plain\\sb0\\sa0\\sl0\\slmult0\\li0\\ri0\\fi0" + (AL[p.al] || "\\ql"), marca = "";
+    if (p.lista) { pre += "\\li360\\fi-360\\ls" + p.lista.ls + "\\ilvl0"; marca = "{\\listtext\\pard\\plain\\f" + fn + "\\fs" + fs + " " + (p.lista.num ? p.num + "." : "\\u8226?") + "\\tab}"; }
+    const corpo = p.runs.map(x => { if (x.br) return "\\line "; const cw = (x.h.b ? "\\b" : "") + (x.h.i ? "\\i" : "") + (x.h.u ? "\\ul" : ""); return "{" + (cw ? cw + " " : "") + esc(x.t) + "}"; }).join("");
+    return pre + "\\f" + fn + "\\fs" + fs + " " + marca + corpo + "\\par";
+  });
   const lt = listas.map(l => "{\\list\\listtemplateid" + (1000 + l.ls) + "\\listsimple{\\listlevel\\levelnfc" + (l.num ? 0 : 23) + "\\levelnfcn" + (l.num ? 0 : 23) +
     "\\leveljc0\\leveljcn0\\levelfollow0\\levelstartat1\\levelspace0\\levelindent0" + (l.num ? "{\\leveltext\\'02\\'00.;}{\\levelnumbers\\'01;}" : "{\\leveltext\\'01\\u8226?;}{\\levelnumbers;}") +
     "\\fi-360\\li360}{\\listname ;}\\listid" + (2000 + l.ls) + "}").join("");
   const lo = listas.map(l => "{\\listoverride\\listid" + (2000 + l.ls) + "\\listoverridecount0\\ls" + l.ls + "}").join("");
+  const szBase = Math.round((parseFloat(FORMAT.size) || 11) * 2);
   return "{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1{\\fonttbl" + fontes.map((f, k) => "{\\f" + k + "\\fnil\\fcharset0 " + f + ";}").join("") + "}" +
     (listas.length ? "{\\*\\listtable" + lt + "}{\\*\\listoverridetable" + lo + "}" : "") +
-    "\\viewkind4\\pard\\plain\\f" + fBase + "\\fs" + szBase + "\n" + pars.join("\n").replace(/\\par$/, "") + "\n}";
+    "\\viewkind4\\pard\\plain\\f0\\fs" + szBase + "\n" + linhas.join("\n").replace(/\\par$/, "") + "\n}";
 }
 let lastGenerated = "";
 const cleanLines = t => t.split("\n").map(l => l.trim()).filter(Boolean);
@@ -1580,7 +1592,7 @@ async function doCopy(){
   const plain = laudoText();
   if (!plain){ setStatus("Nada para copiar ainda.", "err"); return; }
   const ok = await copyToClipboard(plain, clipboardHtml());
-  if (ok){ setStatus(`Laudo copiado em ${FORMAT.font} ${parseFloat(FORMAT.size)} com todas as edições aceitas. Cole no PACS.`, "ok"); emitExt("laudos-aviso", { tipo: "copiado", rtf: (() => { try { return clipboardRtf(); } catch (_) { return ""; } })() }); }
+  if (ok){ setStatus(`Laudo copiado em ${FORMAT.font} ${parseFloat(FORMAT.size)} com todas as edições aceitas. Cole no PACS.`, "ok"); emitExt("laudos-aviso", { tipo: "copiado" }); }
   else {
     const r = document.createRange(); r.selectNodeContents($("laudo"));
     const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
