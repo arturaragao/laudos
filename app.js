@@ -1,4 +1,4 @@
-window.__SITE_VERSION__ = "e7176d8 · 15/12 17:32";
+window.__SITE_VERSION__ = "f66bf12 · 15/12 17:43";
 /* ============ FORMATAÇÃO ============ */
 const FORMAT = {
   font: "Arial", size: "11pt",
@@ -1537,8 +1537,7 @@ function clipboardHtml(){
   const { pars } = laudoModelo();
   const e = t => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/ /g, "&nbsp;");
   const MARG = "margin-top:0pt;margin-bottom:0pt;margin-right:0pt;text-indent:0pt;line-height:normal";
-  /* cor do modelo do PACS (Ecomax: vermelho-escuro 139,0,0, igual ao laudo copiado do próprio PACS) */
-  let COR = "#000000"; try { COR = localStorage.getItem("tutuPacsCor") || COR; } catch(e){}
+  const COR = "#000000";   /* preto sempre (pedido do Artur 15/12) */
   const fonte = p => `font-family:'${p.fn}';font-size:${p.fs}pt;color:${COR}`;
   const st = (p, h) => `${fonte(p)};font-weight:${h.b ? "bold" : "normal"};font-style:${h.i ? "italic" : "normal"};text-decoration:${h.u ? "underline" : "none"}`;
   const corpo = p => {
@@ -19744,14 +19743,11 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
 
   function aplicarPerfilPacs(perfil, salvar = false) {
     const p = String(perfil || "").toLowerCase();
-    const cor = c => { try { localStorage.setItem("tutuPacsCor", c); } catch(e){} };
     if (p === "hsi" || p === "hospital") {
-      cor("#000000");
       setDocFormat("Arial", "11", salvar);
       badge.textContent = "Hospital · Arial 11";
       badge.hidden = false;
     } else if (p === "ecomax") {
-      cor("#8B0000");
       setDocFormat("Times New Roman", "12", salvar);
       badge.textContent = "Ecomax · Times 12";
       badge.hidden = false;
