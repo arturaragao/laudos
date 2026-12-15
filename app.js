@@ -1,4 +1,4 @@
-window.__SITE_VERSION__ = "de625c0 · 15/12 16:43";
+window.__SITE_VERSION__ = "e7176d8 · 15/12 17:32";
 /* ============ FORMATAÇÃO ============ */
 const FORMAT = {
   font: "Arial", size: "11pt",
@@ -1512,6 +1512,22 @@ function laudoModelo(){
     fechar();
   };
   blocos(tmp, {}, null);
+  /* Conclusão "1. texto" na folha é texto comum: vira lista numerada de verdade (o número sai do texto
+     e o PACS numera). Item de lista real que já traz "1. " no texto perde o número (não duplica).
+     Linha em branco entre itens não quebra a numeração. */
+  const RX = /^\s*(?:(\d+)[.)]|•)\s+/;
+  let auto = null;
+  for (const p of pars) {
+    const r0 = p.runs.find(x => !x.br && x.t.trim());
+    const m = r0 ? RX.exec(r0.t) : null;
+    if (p.lista) { if (m) r0.t = r0.t.slice(m[0].length); auto = null; continue; }
+    if (!r0) continue;
+    if (!m) { auto = null; continue; }
+    const num = !!m[1];
+    if (!auto || auto.num !== num) { auto = { ls: listas.length + 1, num, n: 0 }; listas.push(auto); }
+    r0.t = r0.t.slice(m[0].length);
+    p.lista = auto; p.num = ++auto.n;
+  }
   return { pars, listas };
 }
 /* HTML para o editor do PACS: cada trecho com fonte, tamanho, cor e negrito/itálico/sublinhado EXPLÍCITOS
@@ -1521,7 +1537,10 @@ function clipboardHtml(){
   const { pars } = laudoModelo();
   const e = t => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/ /g, "&nbsp;");
   const MARG = "margin-top:0pt;margin-bottom:0pt;margin-right:0pt;text-indent:0pt;line-height:normal";
-  const st = (p, h) => `font-family:'${p.fn}';font-size:${p.fs}pt;color:#000000;font-weight:${h.b ? "bold" : "normal"};font-style:${h.i ? "italic" : "normal"};text-decoration:${h.u ? "underline" : "none"}`;
+  /* cor do modelo do PACS (Ecomax: vermelho-escuro 139,0,0, igual ao laudo copiado do próprio PACS) */
+  let COR = "#000000"; try { COR = localStorage.getItem("tutuPacsCor") || COR; } catch(e){}
+  const fonte = p => `font-family:'${p.fn}';font-size:${p.fs}pt;color:${COR}`;
+  const st = (p, h) => `${fonte(p)};font-weight:${h.b ? "bold" : "normal"};font-style:${h.i ? "italic" : "normal"};text-decoration:${h.u ? "underline" : "none"}`;
   const corpo = p => {
     const r = p.runs.map(x => {
       if (x.br) return "<br>";
@@ -1530,18 +1549,19 @@ function clipboardHtml(){
     }).join("");
     return r;   // linha em branco vai vazia de verdade (o &nbsp; virava um espaço antes da linha no PACS)
   };
-  const al = p => ";text-align:" + (p.al || "left");
+  /* fonte/cor também no parágrafo: a linha em branco (sem trecho) herdava o estilo do modelo (Arial 10) e ficava com altura diferente */
+  const al = p => ";text-align:" + (p.al || "left") + ";" + fonte(p);
   let out = "", aberta = null;
   for (const p of pars) {
     if (aberta && p.lista !== aberta) { out += aberta.num ? "</ol>" : "</ul>"; aberta = null; }
     if (p.lista) {
-      if (!aberta) { aberta = p.lista; out += `<${aberta.num ? "ol" : "ul"} style="${MARG};margin-left:0pt;padding-left:18pt">`; }
+      if (!aberta) { aberta = p.lista; out += `<${aberta.num ? "ol" : "ul"}${aberta.num && p.num > 1 ? ` start="${p.num}"` : ""} style="${MARG};margin-left:0pt;padding-left:18pt;${fonte(p)}">`; }
       out += `<li style="${MARG};margin-left:0pt${al(p)}">${corpo(p)}</li>`;
     } else out += `<p style="${MARG};margin-left:0pt${al(p)}">${corpo(p)}</p>`;
   }
   if (aberta) out += aberta.num ? "</ol>" : "</ul>";
   const p0 = pars[0] || { fn: FORMAT.font, fs: parseFloat(FORMAT.size) || 11 };
-  return `<div style="font-family:'${p0.fn}';font-size:${p0.fs}pt;color:#000000">${out}</div>`;
+  return `<div style="font-family:'${p0.fn}';font-size:${p0.fs}pt;color:${COR}">${out}</div>`;
 }
 /* RTF do mesmo modelo (guardado: o editor do PACS ignora RTF na colagem; útil para outros destinos). */
 function clipboardRtf(){
@@ -19724,11 +19744,14 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
 
   function aplicarPerfilPacs(perfil, salvar = false) {
     const p = String(perfil || "").toLowerCase();
+    const cor = c => { try { localStorage.setItem("tutuPacsCor", c); } catch(e){} };
     if (p === "hsi" || p === "hospital") {
+      cor("#000000");
       setDocFormat("Arial", "11", salvar);
       badge.textContent = "Hospital · Arial 11";
       badge.hidden = false;
     } else if (p === "ecomax") {
+      cor("#8B0000");
       setDocFormat("Times New Roman", "12", salvar);
       badge.textContent = "Ecomax · Times 12";
       badge.hidden = false;
