@@ -1,4 +1,4 @@
-window.__SITE_VERSION__ = "9e9766e · 15/12 16:30";
+window.__SITE_VERSION__ = "de625c0 · 15/12 16:43";
 /* ============ FORMATAÇÃO ============ */
 const FORMAT = {
   font: "Arial", size: "11pt",
@@ -1485,6 +1485,7 @@ function laudoModelo(){
     const f = alParts("|" + (n.getAttribute && n.getAttribute("data-fonte") || ""));
     const r = runs(n, h, []);
     while (r.length && r[r.length - 1].br) r.pop();          // <br> final não é linha extra
+    if (r.every(x => x.br || !x.t.replace(/[\s\u00a0\u200b]/g, ""))) r.length = 0;   // linha só com espaços = vazia
     pars.push({ al: (n.style && n.style.textAlign) || "", fn: f.fn || FORMAT.font, fs: f.fs ? parseFloat(f.fs) : parseFloat(FORMAT.size) || 11,
       lista, num: lista ? ++lista.n : 0, runs: r });
   };
@@ -1527,7 +1528,7 @@ function clipboardHtml(){
       let t = e(x.t); if (x.h.u) t = `<u>${t}</u>`; if (x.h.i) t = `<i>${t}</i>`; if (x.h.b) t = `<b>${t}</b>`;
       return `<span style="${st(p, x.h)}">${t}</span>`;
     }).join("");
-    return r || `<span style="${st(p, {})}">&nbsp;</span>`;
+    return r;   // linha em branco vai vazia de verdade (o &nbsp; virava um espaço antes da linha no PACS)
   };
   const al = p => ";text-align:" + (p.al || "left");
   let out = "", aberta = null;
