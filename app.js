@@ -1,4 +1,4 @@
-window.__SITE_VERSION__ = "8ec02d4 · 16/12 20:31";
+window.__SITE_VERSION__ = "306ce4e · 16/12 20:32";
 /* ============ FORMATAÇÃO ============ */
 const FORMAT = {
   font: "Arial", size: "11pt",
@@ -35336,4 +35336,68 @@ Responda APENAS com um JSON válido (sem markdown):
   // Saiu do campo sem Enter (clique, Tab, setas): preenche também.
   document.addEventListener("selectionchange", () => { clearTimeout(timer); timer = setTimeout(() => { preencherVolumes(); recalcular(); }, 700); });
   ui.volumeMascara = { volumeDoTexto, fmt, preencherVolumes };
+})();
+
+/* 16/12/2026 (Artur): botões do SpeechMike (Philips) no site, inclusive na janela do Laudos por cima do PACS.
+   Gravar liga/desliga o ditado; Parar desliga. WebHID na interface do fabricante (página 0xFFA0): o aparelho manda o
+   sinal 0x80 com os botões nos bytes 7-8 (tabela da biblioteca aberta GoogleChromeLabs/dictation_support). A interface
+   é aberta em modo compartilhado: o PACS continua recebendo os botões. Permissão uma vez em Configurações › Voz;
+   depois o Chrome lembra e o site conecta sozinho ao abrir. */
+(() => {
+  "use strict";
+  const ui = window.tutuV2; if (!ui?.el || typeof navigator === "undefined" || !navigator.hid) return;
+  const FILTROS = [0x0c1c, 0x0c1d, 0x0c1e, 0x0fa0].map(productId => ({ vendorId: 0x0911, productId, usagePage: 0xffa0, usage: 1 }));
+  const GRAVAR = 1 << 8, PARAR = 1 << 9;
+  const ligados = new Set();
+  let anterior = 0;
+  const status = ui.el("p", { class: "voz-help", id: "v2SpeechMikeStatus" }, "SpeechMike não conectado.");
+  const mostrar = t => { status.textContent = t; };
+  const ehNosso = d => d.vendorId === 0x0911 && (d.collections || []).some(c => c.usagePage === 0xffa0);
+
+  function aoApertar(e) {
+    const dados = e.data;
+    if (!dados || dados.byteLength < 9 || dados.getUint8(0) !== 0x80) return;
+    const bits = dados.getUint16(7, true), novos = bits & ~anterior;   // só o que acabou de ser apertado
+    anterior = bits;
+    if (novos & GRAVAR) ui.dictate?.();
+    else if (novos & PARAR) ui.siteDictation?.stop?.();
+  }
+
+  async function abrir(d) {
+    if (!ehNosso(d) || ligados.has(d)) return;
+    try { if (!d.opened) await d.open(); }
+    catch (err) { mostrar("Não consegui abrir o SpeechMike: " + (err?.message || err)); return; }
+    d.addEventListener("inputreport", aoApertar);
+    ligados.add(d); anterior = 0;
+    mostrar("SpeechMike conectado: Gravar liga/desliga o ditado, Parar desliga.");
+  }
+
+  async function procurar() {
+    try { for (const d of await navigator.hid.getDevices()) await abrir(d); } catch (_) { /* sem permissão ainda */ }
+  }
+
+  navigator.hid.addEventListener("connect", e => abrir(e.device));
+  navigator.hid.addEventListener("disconnect", e => {
+    if (ligados.delete(e.device)) { anterior = 0; mostrar("SpeechMike desconectado."); }
+  });
+
+  if (ui.addSetting) {
+    const conectar = ui.button("Conectar SpeechMike", async () => {
+      try { for (const d of await navigator.hid.requestDevice({ filters: FILTROS })) await abrir(d); }
+      catch (err) { mostrar("Não consegui conectar: " + (err?.message || err)); return; }
+      if (!ligados.size) mostrar("Nenhum SpeechMike escolhido.");
+    }, { type: "button", id: "v2SpeechMikeConectar" });
+    const card = ui.el("section", { id: "v2SetSpeechMike", class: "v2-set-card", "data-aba": "voz" });
+    const acoes = ui.el("div", { class: "v2-set-actions" });
+    acoes.append(conectar);
+    card.append(
+      ui.el("span", { class: "label" }, "Botões do SpeechMike"),
+      ui.el("p", { class: "voz-help" }, "Gravar liga e desliga o ditado do site, mesmo com o PACS na frente; Parar desliga. " +
+        "Clique em Conectar só na primeira vez e escolha o SpeechMike; depois ele conecta sozinho."),
+      status, acoes
+    );
+    ui.addSetting(card, "voz");
+  }
+  ui.speechMike = { procurar, get conectado() { return ligados.size > 0; } };
+  procurar();
 })();
