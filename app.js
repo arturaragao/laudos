@@ -1,4 +1,4 @@
-window.__SITE_VERSION__ = "f66bf12 · 15/12 17:43";
+window.__SITE_VERSION__ = "867fcb9 · 16/12 14:44";
 /* ============ FORMATAÇÃO ============ */
 const FORMAT = {
   font: "Arial", size: "11pt",
@@ -4988,6 +4988,7 @@ window.tutuSite.appReady = true;
   left.append(leftHead, leftBody);
   move("exams", leftBody);
   leftBody.append(button("Máscaras LeoRad", () => ui.openMascarasLeoRad(), { id: "mascarasLeoradOpen" }));
+  leftBody.append(button("Máscaras do PACS", () => ui.openMascarasPacs(), { id: "mascarasPacsOpen" }));
   leftBody.append(el("h2", {}, "Hoje / Histórico")); move("histBtn", leftBody);
   leftBody.append(button("Configurações · Ctrl ,", () => ui.settings(true), { id: "settingsOpen" }));
   const leftTools = el("div", { class: "v2-tools" });
@@ -16012,6 +16013,141 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
   refresh();
 })();
 
+/* Catálogo "Máscaras do PACS": modelos copiados pelo tools/robo-mascaras (pacs/mascaras.json do repo de dados), só em memória. */
+(() => {
+  "use strict";
+  const ui = window.tutuV2;
+  if (!ui) return;
+  let cache = null, pending = null, generation = 0;
+  const dialog = ui.el("dialog", { id: "mascarasPacsDialog", "aria-labelledby": "mascarasPacsTitle" });
+  const search = ui.el("input", { id: "mascarasPacsSearch", type: "search", placeholder: "Buscar modelo do PACS…", "aria-label": "Buscar no PACS" });
+  const status = ui.el("p", { role: "status" });
+  const list = ui.el("div", { id: "mascarasPacsList" });
+  dialog.append(ui.el("h2", { id: "mascarasPacsTitle" }, "Máscaras do PACS"),
+    ui.button("Fechar", () => dialog.close()), search, status, list);
+  dialog.addEventListener("keydown", event => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopPropagation();
+    dialog.close();
+  });
+  (ui.bindBackdropClose || window.bindBackdropClose)?.(dialog, () => dialog.close());
+  document.body.append(dialog);
+  const G = () => window.tutuSite?.gh;
+  const conectado = () => { const g = G(); return !!(g?.conectado ? g.conectado() : g?.token); };
+  const plain = text => String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  // Formatação exata do PACS: o robô gera "mascara" (formato de máscara do site) a partir do RTF; sem ela, texto puro.
+  const maskOf = item => (typeof item.mascara === "string" && item.mascara) ? item.mascara : plain(item.texto);
+  const idOf = item => "pacs-" + encodeURIComponent(item.id);
+  const norm = s => " " + fold(String(s || "")).replace(/[^a-z0-9]+/g, " ").trim() + " ";
+  const SINONIMO = { tomo: "tc", tomografia: "tc", tomografica: "tc", ct: "tc", ressonancia: "rm", mr: "rm", mri: "rm", ultrassonografia: "usg", ultrassom: "usg", us: "usg", ecografia: "usg" };
+  const IGNORA = new Set(["de", "do", "da", "dos", "das", "e", "em", "com", "sem", "para", "a", "o", "computadorizada", "magnetica", "nuclear", "exame", "total"]);
+  const termos = s => [...new Set(norm(s).trim().split(" ").filter(Boolean).map(w => SINONIMO[w] || w).filter(w => !IGNORA.has(w)))];
+  /* Máscara do PACS que melhor combina com o nome do exame (pelo menos 50% dos termos do exame); null se nenhuma. */
+  function melhor(exame, items) {
+    const q = termos(exame);
+    if (!q.length || !Array.isArray(items)) return null;
+    let best = null, bestScore = 0, bestLen = 0;
+    for (const item of items) {
+      const t = termos(item.nome);
+      if (!t.length) continue;
+      const hits = q.filter(w => t.includes(w) || (w.length >= 5 && t.some(x => x.startsWith(w.slice(0, 5))))).length;
+      const score = hits / q.length;
+      if (score < 0.5) continue;
+      if (score > bestScore || (score === bestScore && t.length < bestLen)) { best = item; bestScore = score; bestLen = t.length; }
+    }
+    return best;
+  }
+  function registrar(item) {
+    const id = idOf(item);
+    let ex = EXAMS.find(e => e.id === id);
+    if (!ex) {
+      ex = { id, name: item.nome, code: autoCode(item.nome), proto: "PACS", mask: maskOf(item), voz: [], groups: [], mine: true, custom: true, tipo: "laudo" };
+      EXAMS.push(ex);
+      renderExams();
+    }
+    return ex;
+  }
+  async function carregar() {
+    if (cache) return cache;
+    const g = G();
+    if (!conectado()) return null;
+    const version = generation, token = g.token;
+    if (!pending) pending = g.getJson("pacs/mascaras.json").then(result => {
+      const data = result?.json;
+      if (data?.versao !== 1 || !Array.isArray(data.itens) || data.itens.some(item => !item || typeof item.id !== "string" || typeof item.nome !== "string" || typeof item.texto !== "string")) throw new Error("formato");
+      return data.itens;
+    });
+    const items = await pending;
+    if (version !== generation || token !== G()?.token) return null;
+    return (cache = items);
+  }
+  function render() {
+    list.replaceChildren();
+    const q = fold(search.value.trim());
+    const groups = new Map();
+    for (const item of cache || []) {
+      if (q && !fold([item.nome, item.escopo, item.grupo, item.subgrupo].join(" ")).includes(q)) continue;
+      const key = [item.escopo, item.grupo, item.subgrupo].filter(Boolean).join(" › ") || "Sem grupo";
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(item);
+    }
+    status.textContent = groups.size ? "" : "Nenhuma máscara encontrada.";
+    for (const [title, items] of groups) {
+      const group = ui.el("section", { class: "leorad-group" });
+      group.append(ui.el("h3", {}, title));
+      for (const item of items) {
+        const card = ui.el("article", { class: "leorad-card" });
+        const preview = ui.el("details");
+        preview.append(ui.el("summary", {}, "Prévia do texto"), ui.el("pre", {}, item.texto));
+        card.append(ui.el("h4", {}, item.nome), preview);
+        card.append(ui.button("Usar no laudo", () => {
+          const ex = registrar(item);
+          selectTab("laudo"); selectExam(ex.id, true); dialog.close();
+        }));
+        card.append(ui.button("Copiar texto", async () => {
+          try { await navigator.clipboard.writeText(item.texto); status.textContent = "Texto copiado."; }
+          catch (_) { status.textContent = "Não foi possível copiar. Selecione o texto na prévia."; }
+        }));
+        if (typeof loadMask === "function") card.append(ui.button("Salvar nas minhas máscaras", () => {
+          dialog.close(); openModal("mascModal"); loadMask(null);
+          $("mNome").value = item.nome; $("mVoz").value = "";
+          $("mTexto").innerHTML = textToEditable(maskOf(item));
+          $("mNome").focus();
+        }));
+        group.append(card);
+      }
+      list.append(group);
+    }
+  }
+  search.oninput = () => { if (conectado() && cache) render(); };
+  window.tutuSite?.onChave?.(() => { cache = pending = null; generation++; list.replaceChildren(); });
+  ui.openMascarasPacs = async () => {
+    if (!dialog.open) dialog.showModal();
+    search.focus();
+    if (!conectado()) { list.replaceChildren(); status.textContent = "Entre com o Google ou configure sua chave nas configurações para acessar as máscaras do PACS."; return; }
+    if (cache) { render(); return; }
+    status.textContent = "Carregando máscaras…";
+    const version = generation;
+    try {
+      if (await carregar()) render();
+    } catch (_) {
+      if (version === generation) { pending = null; status.textContent = "Não foi possível carregar as máscaras do PACS. Feche e tente novamente."; }
+    }
+  };
+  /* Usado ao abrir exame pelo PACS quando nenhuma máscara do site combina: devolve o exame (já registrado) ou null. */
+  ui.mascarasPacs = {
+    melhor,
+    examePara: async exame => {
+      try {
+        const items = await carregar();
+        const item = items && melhor(exame, items);
+        return item ? registrar(item) : null;
+      } catch (_) { pending = null; return null; }
+    }
+  };
+})();
+
 /* Dicionário privado LeoRad. Apenas destaques CSS: não modifica a folha nem a cópia. */
 (() => {
   "use strict";
@@ -19812,10 +19948,14 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     }
 
     ultimoAbrirSemTextoEm = Date.now();
-    ui.newTab(ex ? ex.id : current.id);
+    // Sem máscara do site para o exame: tenta o catálogo "Máscaras do PACS" (só se estiver conectado).
+    const exPacs = exame && !ex ? await ui.mascarasPacs?.examePara(exame) : null;
+    ui.newTab(ex ? ex.id : exPacs ? exPacs.id : current.id);
     focusSheet();
     if (exame && ex) {
       setStatus(`PACS: ${exame} → ${fullName(ex)}.`, "ok");
+    } else if (exame && exPacs) {
+      setStatus(`PACS: ${exame} → máscara do PACS ${exPacs.name}.`, "ok");
     } else if (exame) {
       setStatus(`PACS: ${exame} (escolha a máscara manualmente).`);
     }

@@ -2,4 +2,4 @@
 
 Site estático: https://arturaragao.github.io/laudos/
 
-Gerado do commit privado `f66bf12`.
+Gerado do commit privado `867fcb9`.
