@@ -1,4 +1,4 @@
-window.__SITE_VERSION__ = "867fcb9 · 16/12 14:44";
+window.__SITE_VERSION__ = "e007bcb · 16/12 19:40";
 /* ============ FORMATAÇÃO ============ */
 const FORMAT = {
   font: "Arial", size: "11pt",
