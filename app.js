@@ -1,4 +1,4 @@
-window.__SITE_VERSION__ = "7fce0f3 · 16/12 20:05";
+window.__SITE_VERSION__ = "8ec02d4 · 16/12 20:31";
 /* ============ FORMATAÇÃO ============ */
 const FORMAT = {
   font: "Arial", size: "11pt",
@@ -684,15 +684,17 @@ function maskLines(ex){
 /* BLANK antes de título só se a linha anterior não for já um parágrafo vazio da máscara */
 function modelSheetHtml(ex){
   const parecer = ex.tipo === "parecer";
+  // Máscaras do PACS (ex.campos): os campos [<...>] ficam no texto, inteiros, para o avançar/retroceder pular e selecionar o campo todo.
+  const campos = !!ex.campos;
   let out = !parecer ? BLANK : "", vazio = false, first = true;
   for (const raw of maskLines(ex)){
     if (!raw){ out += BLANK; vazio = true; continue; }
     const { al, t } = splitAlign(raw), head = !parecer && !first && isHeading(t);
     if (!parecer && first) out += P(fmt(fmtInline(stripTags(t)), FORMAT.title), centerTitleAlign(al));
     else if (head) out += (vazio ? "" : BLANK) + P(fmt(fmtInline(stripTags(t)), FORMAT.heading), al);
-    else if (t === "[<>]") out += P("<br>", al);
+    else if (t === "[<>]" && !campos) out += P("<br>", al);
     else { let m;
-      if ((m = t.match(/^\[<(.*)>\]$/)) || (m = t.match(/^\[(.*)\]$/))) out += P(fmtInline(m[1]), al);
+      if (!campos && ((m = t.match(/^\[<(.*)>\]$/)) || (m = t.match(/^\[(.*)\]$/)))) out += P(fmtInline(m[1]), al);
       else out += P(fmtInline(t), al); }
     first = false; vazio = false;
   }
@@ -2196,7 +2198,7 @@ document.addEventListener("keydown", e => { if (e.key === "Escape" && $("examCol
 
 /* ================= Campos [x] e listas {a|b} no texto dos achados ================= */
 const FIELD_RE = /\[[^\[\]<>\n]{1,40}\]|\{[^{}\n]*\|[^{}\n]*\}/g;
-const ANY_FIELD_RE = /\[<>\]|\[[^\[\]<>\n]{1,40}\]|\{[^{}\n]*\|[^{}\n]*\}/g;
+const ANY_FIELD_RE = /\[<[^\n]*?>\]|\[[^\[\]<>\n]{1,40}\]|\{[^{}\n]*\|[^{}\n]*\}/g;
 function nextField(){
   const nodes = sheetTextNodes(sheet), t = nodes.map(n => n.nodeValue).join("");
   const sel = getSelection(), rg = sel.rangeCount && sheet.contains(sel.anchorNode) ? sel.getRangeAt(0) : sheetRange;
@@ -2267,6 +2269,7 @@ function selectLastSentence(){
 function runPageAction(a){
   switch (a){
     case "proximo_campo": nextField(); return true;
+    case "campo_anterior": window.tutuV2?.actions?.anterior?.run(); return true;
     case "ir_conclusao": goSection("conclusão"); return true;
     case "ir_achados": goSection("achados"); return true;
     case "ir_tecnica": goSection("técnica de exame"); return true;
@@ -6916,8 +6919,9 @@ window.tutuSite.appReady = true;
   // Tab e F2 já avançam (nextField, 50-interface.js); aqui: Shift+Tab volta, campos ficam destacados e contados.
   // O campo fica selecionado: a próxima fala (ou digitação) o substitui.
   const campoRe = () => new RegExp(FIELD_RE.source, "g");
+  const campoRe2 = () => new RegExp(ANY_FIELD_RE.source, "g");   // inclui [<>] e [<texto>] (campos do PACS)
   function prevField() {
-    const t = sheetTextNodes(sheet).map(n => n.nodeValue).join(""), re = campoRe(), all = [];
+    const t = sheetTextNodes(sheet).map(n => n.nodeValue).join(""), re = campoRe2(), all = [];
     let m; while ((m = re.exec(t))) all.push(m);
     if (!all.length) return false;
     const s = getSelection(), rg = s.rangeCount && sheet.contains(s.anchorNode) ? s.getRangeAt(0) : sheetRange;
@@ -6930,6 +6934,7 @@ window.tutuSite.appReady = true;
     if (e.key === "Tab" && e.shiftKey && !e.ctrlKey && !e.altKey && prevField()) e.preventDefault();
   });
   ui.actions.anterior = { label: "Campo anterior", run: () => prevField() };
+  ui.shortcuts["Shift+F2"] = "anterior";   // F2 avança, Shift+F2 volta (campos [x] e [<...>])
   const chip = el("span", { id: "v3CamposChip" }); chip.hidden = true; if (pill) pill.append(chip);
   let pintando = false;
   function pintarCampos() {
@@ -15097,12 +15102,49 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
   /* Prévia com a formatação do laudo (mesma função que carrega a máscara na folha): Times/Arial, centro, negrito+sublinhado. */
   function folha(mask) {
     const f = mk("div", "mapa-folha");
-    try { f.innerHTML = modelSheetHtml({ tipo: "laudo", mask }); } catch (_) { f.textContent = mask; }
+    try { f.innerHTML = modelSheetHtml({ tipo: "laudo", mask, campos: true }); } catch (_) { f.textContent = mask; }
     return f;
   }
-  /* Linha: duplo clique (fora dos botões) = Usar no laudo. */
-  function duploClique(card, usar) { card.addEventListener("dblclick", e => { if (e.target.closest("button")) return; getSelection()?.removeAllRanges(); usar(); }); card.title = "Duplo clique: usar no laudo"; }
-  ui.mapaMascaras = { classificar, render, dialogo, folha, duploClique, MODS, AREAS, chaveOrdem };
+  /* Nome de exibição das máscaras do PACS (só visual/busca; o dado não muda): resso→RM, tomo→TC, eco→US e Title Case. */
+  const CONECTORES = new Set(["de", "da", "do", "das", "dos", "e", "com", "sem", "por", "para", "em", "a", "o"]);
+  const PREFIXOS = { resso: "RM", ressonancia: "RM", tomo: "TC", tomografia: "TC", eco: "US", ecografia: "US", ct: "TC", mr: "RM", tc: "TC", rm: "RM", us: "US", usg: "US" };
+  const SIGLAS = { tep: "TEP", mmii: "MMII", mmss: "MMSS", tx: "TX", atm: "ATM", dbs: "DBS", pet: "PET" };
+  const PALAVRAS = { pe: "Pé", pes: "Pés", torax: "Tórax", orbita: "Órbita", orbitas: "Órbitas", generico: "Genérico", iliacas: "Ilíacas", urinario: "Urinário", abdomen: "Abdome", cranio: "Crânio", pescoco: "Pescoço" };
+  const maiusc1 = w => w.replace(/^([^A-Za-zÀ-ÿ]*)([A-Za-zÀ-ÿ])(.*)$/s, (_, pre, c, resto) => pre + c.toUpperCase() + resto.toLowerCase());
+  const palavra = (w, primeira) => {
+    if (!w) return w;
+    if (/^\d/.test(w)) return w;                                   // 1º, 2º, 3D...
+    if (!primeira && CONECTORES.has(fold(w))) return w.toLowerCase();
+    if (SIGLAS[fold(w)]) return SIGLAS[fold(w)];
+    if (PALAVRAS[fold(w)]) return PALAVRAS[fold(w)];
+    if (w === w.toUpperCase() && /^[A-ZÀ-Ý0-9]{1,4}$/.test(w)) return w;   // siglas já em maiúsculo (US, TC, DBS, ATM)
+    return w.split(/([-/])/).map(p => /[-/]/.test(p) ? p : (p === p.toUpperCase() && /^[A-ZÀ-Ý0-9]{1,4}$/.test(p) ? p : maiusc1(p))).join("");
+  };
+  function nomeExibicao(nome, grupo) {
+    let ws = String(nome || "").trim().split(/\s+/).filter(Boolean);
+    if (!ws.length) return "";
+    const pref = PREFIXOS[fold(ws[0])];
+    if (pref && ws.length > 1) {
+      if (/^angio/.test(fold(ws[1]))) ws = ws.slice(1);
+      else ws = [pref, ...ws.slice(1)];
+    }
+    else if (!pref && /^usg?$/i.test(grupo || "")) ws = ["US", ...ws];   // grupo USG vem sem prefixo
+    return ws.map((w, i) => palavra(w, i === 0)).join(" ");
+  }
+  /* Linha: duplo clique (fora dos botões) = abre a máscara como NOVO laudo (nova aba, já com a máscara) e fecha a janela.
+     Usa o 2º clique (detail >= 2) e o dblclick; a trava evita rodar duas vezes. */
+  function duploClique(card, abrir) {
+    let t = 0;
+    const fazer = e => {
+      if (e.target.closest("button")) return;
+      const agora = Date.now(); if (agora - t < 700) return; t = agora;
+      getSelection()?.removeAllRanges(); abrir();
+    };
+    card.addEventListener("click", e => { if (e.detail >= 2) fazer(e); });
+    card.addEventListener("dblclick", fazer);
+    card.title = "Duplo clique: abrir como novo laudo";
+  }
+  ui.mapaMascaras = { classificar, nomeExibicao, render, dialogo, folha, duploClique, MODS, AREAS, chaveOrdem };
 })();
 
 /* Catálogo privado LeoRad: carregamento sob demanda, somente em memória. */
@@ -15131,7 +15173,11 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
       renderExams(); selectTab("laudo"); selectExam(id, true); dialog.close();
     };
     linhaI.append(ui.button("Usar no laudo", usar));
-    ui.mapaMascaras.duploClique(card, usar);
+    ui.mapaMascaras.duploClique(card, () => {
+      const id = idOf(item);
+      if (!EXAMS.some(ex => ex.id === id)) EXAMS.push({ id, name: item.nome, code: autoCode(item.nome), proto: "LeoRad", mask: plain(item.texto), voz: [], groups: [], mine: true, custom: true, tipo: "laudo" });
+      renderExams(); selectTab("laudo"); dialog.close(); ui.newTab(id);
+    });
     linhaI.append(ui.button("Copiar texto", async () => {
       try { await navigator.clipboard.writeText(item.texto); status.textContent = "Texto copiado."; }
       catch (_) { status.textContent = "Não foi possível copiar. Selecione o texto na prévia."; }
@@ -15930,7 +15976,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
       const s = offsetOf(sheet, el, 0);
       return { kind: "duvida", el, start: s, end: s + el.textContent.length };
     });
-    const reField = new RegExp("\\[<>\\]|" + FIELD_RE.source, "g");
+    const reField = new RegExp("\\[<[^\\n]*?>\\]|" + FIELD_RE.source, "g");   // [<>] e [<texto>] (campos do PACS)
     const fields = Array.from(sheetText().matchAll(reField), m => ({
       kind: "field",
       start: m.index,
@@ -16247,6 +16293,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
   const plain = text => String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   // Formatação exata do PACS: o robô gera "mascara" (formato de máscara do site) a partir do RTF; sem ela, texto puro.
   const maskOf = item => (typeof item.mascara === "string" && item.mascara) ? item.mascara : plain(item.texto);
+  const bonito = item => ui.mapaMascaras.nomeExibicao(item.nome, item.grupo);
   const idOf = item => "pacs-" + encodeURIComponent(item.id);
   const norm = s => " " + fold(String(s || "")).replace(/[^a-z0-9]+/g, " ").trim() + " ";
   const SINONIMO = { tomo: "tc", tomografia: "tc", tomografica: "tc", ct: "tc", ressonancia: "rm", mr: "rm", mri: "rm", ultrassonografia: "usg", ultrassom: "usg", us: "usg", ecografia: "usg" };
@@ -16271,7 +16318,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     const id = idOf(item);
     let ex = EXAMS.find(e => e.id === id);
     if (!ex) {
-      ex = { id, name: item.nome, code: autoCode(item.nome), proto: "PACS", mask: maskOf(item), voz: [], groups: [], mine: true, custom: true, tipo: "laudo" };
+      ex = { id, name: bonito(item), code: autoCode(item.nome), proto: "PACS", campos: true, mask: maskOf(item), voz: [], groups: [], mine: true, custom: true, tipo: "laudo" };
       EXAMS.push(ex);
       renderExams();
     }
@@ -16299,10 +16346,12 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     const prev = ui.button("Prévia", () => {
       if (!pre) { pre = ui.mapaMascaras.folha(maskOf(item)); card.append(pre); } else pre.hidden = !pre.hidden;
     }, { class: "mapa-previa", "aria-label": "Prévia do texto", title: "Prévia do texto" });
-    linhaI.append(ui.el("span", { class: "mapa-item-nome", title: item.nome }, item.nome), prev);
+    linhaI.append(ui.el("span", { class: "mapa-item-nome", title: item.nome }, bonito(item)), prev);
     const usar = () => { const ex = registrar(item); selectTab("laudo"); selectExam(ex.id, true); dialog.close(); };
+    // Duplo clique no nome: NOVO laudo (nova aba) já com a máscara colada.
+    const novo = () => { const ex = registrar(item); selectTab("laudo"); dialog.close(); ui.newTab(ex.id); focusSheet?.(true); };
     linhaI.append(ui.button("Usar no laudo", usar));
-    ui.mapaMascaras.duploClique(card, usar);
+    ui.mapaMascaras.duploClique(card, novo);
     linhaI.append(ui.button("Copiar texto", async () => {
       try { await navigator.clipboard.writeText(item.texto); status.textContent = "Texto copiado."; }
       catch (_) { status.textContent = "Não foi possível copiar. Selecione o texto na prévia."; }
@@ -16318,7 +16367,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
   }
   function render() {
     const total = ui.mapaMascaras.render({ alvo: list, itens: cache || [], fonte: "pacs", busca: search.value, aberto, linha, barra,
-      classe: ui.mapaMascaras.classificar, texto: item => [item.nome, item.escopo, item.grupo, item.subgrupo].join(" ") });
+      classe: ui.mapaMascaras.classificar, texto: item => [item.nome, bonito(item), item.escopo, item.grupo, item.subgrupo].join(" ") });
     status.textContent = total ? "" : "Nenhuma máscara encontrada.";
   }
   search.oninput = () => { if (conectado() && cache) render(); };
@@ -35287,68 +35336,4 @@ Responda APENAS com um JSON válido (sem markdown):
   // Saiu do campo sem Enter (clique, Tab, setas): preenche também.
   document.addEventListener("selectionchange", () => { clearTimeout(timer); timer = setTimeout(() => { preencherVolumes(); recalcular(); }, 700); });
   ui.volumeMascara = { volumeDoTexto, fmt, preencherVolumes };
-})();
-
-/* 16/12/2026 (Artur): botões do SpeechMike (Philips) no site, inclusive na janela do Laudos por cima do PACS.
-   Gravar liga/desliga o ditado; Parar desliga. WebHID na interface do fabricante (página 0xFFA0): o aparelho manda o
-   sinal 0x80 com os botões nos bytes 7-8 (tabela da biblioteca aberta GoogleChromeLabs/dictation_support). A interface
-   é aberta em modo compartilhado: o PACS continua recebendo os botões. Permissão uma vez em Configurações › Voz;
-   depois o Chrome lembra e o site conecta sozinho ao abrir. */
-(() => {
-  "use strict";
-  const ui = window.tutuV2; if (!ui?.el || typeof navigator === "undefined" || !navigator.hid) return;
-  const FILTROS = [0x0c1c, 0x0c1d, 0x0c1e, 0x0fa0].map(productId => ({ vendorId: 0x0911, productId, usagePage: 0xffa0, usage: 1 }));
-  const GRAVAR = 1 << 8, PARAR = 1 << 9;
-  const ligados = new Set();
-  let anterior = 0;
-  const status = ui.el("p", { class: "voz-help", id: "v2SpeechMikeStatus" }, "SpeechMike não conectado.");
-  const mostrar = t => { status.textContent = t; };
-  const ehNosso = d => d.vendorId === 0x0911 && (d.collections || []).some(c => c.usagePage === 0xffa0);
-
-  function aoApertar(e) {
-    const dados = e.data;
-    if (!dados || dados.byteLength < 9 || dados.getUint8(0) !== 0x80) return;
-    const bits = dados.getUint16(7, true), novos = bits & ~anterior;   // só o que acabou de ser apertado
-    anterior = bits;
-    if (novos & GRAVAR) ui.dictate?.();
-    else if (novos & PARAR) ui.siteDictation?.stop?.();
-  }
-
-  async function abrir(d) {
-    if (!ehNosso(d) || ligados.has(d)) return;
-    try { if (!d.opened) await d.open(); }
-    catch (err) { mostrar("Não consegui abrir o SpeechMike: " + (err?.message || err)); return; }
-    d.addEventListener("inputreport", aoApertar);
-    ligados.add(d); anterior = 0;
-    mostrar("SpeechMike conectado: Gravar liga/desliga o ditado, Parar desliga.");
-  }
-
-  async function procurar() {
-    try { for (const d of await navigator.hid.getDevices()) await abrir(d); } catch (_) { /* sem permissão ainda */ }
-  }
-
-  navigator.hid.addEventListener("connect", e => abrir(e.device));
-  navigator.hid.addEventListener("disconnect", e => {
-    if (ligados.delete(e.device)) { anterior = 0; mostrar("SpeechMike desconectado."); }
-  });
-
-  if (ui.addSetting) {
-    const conectar = ui.button("Conectar SpeechMike", async () => {
-      try { for (const d of await navigator.hid.requestDevice({ filters: FILTROS })) await abrir(d); }
-      catch (err) { mostrar("Não consegui conectar: " + (err?.message || err)); return; }
-      if (!ligados.size) mostrar("Nenhum SpeechMike escolhido.");
-    }, { type: "button", id: "v2SpeechMikeConectar" });
-    const card = ui.el("section", { id: "v2SetSpeechMike", class: "v2-set-card", "data-aba": "voz" });
-    const acoes = ui.el("div", { class: "v2-set-actions" });
-    acoes.append(conectar);
-    card.append(
-      ui.el("span", { class: "label" }, "Botões do SpeechMike"),
-      ui.el("p", { class: "voz-help" }, "Gravar liga e desliga o ditado do site, mesmo com o PACS na frente; Parar desliga. " +
-        "Clique em Conectar só na primeira vez e escolha o SpeechMike; depois ele conecta sozinho."),
-      status, acoes
-    );
-    ui.addSetting(card, "voz");
-  }
-  ui.speechMike = { procurar, get conectado() { return ligados.size > 0; } };
-  procurar();
 })();
