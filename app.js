@@ -1,4 +1,4 @@
-window.__SITE_VERSION__ = "e007bcb · 16/12 19:40";
+window.__SITE_VERSION__ = "112f394 · 16/12 19:41";
 /* ============ FORMATAÇÃO ============ */
 const FORMAT = {
   font: "Arial", size: "11pt",
@@ -415,7 +415,26 @@ function renderExams(){
     h.onclick = () => { const f = box.classList.toggle("fechado"); h.setAttribute("aria-expanded", String(!f));
       abertos[label] = !f; try { localStorage.setItem("tutu.gruposMascara", JSON.stringify(abertos)); } catch (_) {} };
     box.append(h); wrap.append(box);
+    // 16/12/2026 (Artur): dentro de cada modalidade, subgrupos retráteis por grande área (só no site v2, que traz o classificador).
+    const classif = window.tutuV2?.mapaMascaras?.classificar;
+    const subs = new Map();
     for (const ex of list){
+      let host = box;
+      if (classif && ex.tipo !== "parecer"){
+        const a = classif({ nome: ex.name }).area, chave = label + "›" + a;
+        if (!subs.has(a)){
+          const sub = document.createElement("div"); sub.className = "exam-sub" + (abertos[chave] === false ? " fechado" : "");
+          const sh = document.createElement("button"); sh.type = "button"; sh.className = "exam-group exam-subgrupo";
+          sh.setAttribute("aria-expanded", String(abertos[chave] !== false));
+          sh.innerHTML = `<span class="exam-seta" aria-hidden="true">▸</span><span></span><span class="exam-n"></span>`;
+          sh.children[1].textContent = a;
+          sh.onclick = () => { const f = sub.classList.toggle("fechado"); sh.setAttribute("aria-expanded", String(!f));
+            abertos[chave] = !f; try { localStorage.setItem("tutu.gruposMascara", JSON.stringify(abertos)); } catch (_) {} };
+          sub.append(sh); box.append(sub); subs.set(a, sub);
+        }
+        host = subs.get(a);
+        host.querySelector(".exam-n").textContent = host.querySelectorAll(".exam").length + 1;
+      }
       const b = document.createElement("button");
       b.className = "exam"; b.type = "button";
       b.setAttribute("aria-pressed", ex.id === current.id ? "true" : "false");
@@ -428,8 +447,10 @@ function renderExams(){
       // 12/12/2026 (Artur): botão direito abre a edição da máscara (o duplo clique abria o exame no 1º clique).
       b.oncontextmenu = e => { e.preventDefault(); hidePeekNow(); openModal("mascModal"); renderMascList(); loadMask(ex.id); $("mNome").focus(); };
       b.title = "Clique para laudar · botão direito para editar a máscara";
-      box.append(b);
+      host.append(b);
     }
+    if (classif){ const ord = window.tutuV2.mapaMascaras.AREAS;
+      [...subs].sort((x, y) => ord.indexOf(x[0]) - ord.indexOf(y[0])).forEach(([, sub]) => box.append(sub)); }
   }
 
   const sel = $("plantaoExam"); sel.textContent = "";
@@ -4987,8 +5008,8 @@ window.tutuSite.appReady = true;
   leftHead.append(leftToggle, el("input", { id: "maskSearch", type: "search", placeholder: "Buscar máscara…", "aria-label": "Buscar máscara" }));
   left.append(leftHead, leftBody);
   move("exams", leftBody);
-  leftBody.append(button("Máscaras LeoRad", () => ui.openMascarasLeoRad(), { id: "mascarasLeoradOpen" }));
   leftBody.append(button("Máscaras do PACS", () => ui.openMascarasPacs(), { id: "mascarasPacsOpen" }));
+  leftBody.append(button("Máscaras LeoRad", () => ui.openMascarasLeoRad(), { id: "mascarasLeoradOpen" }));
   leftBody.append(el("h2", {}, "Hoje / Histórico")); move("histBtn", leftBody);
   leftBody.append(button("Configurações · Ctrl ,", () => ui.settings(true), { id: "settingsOpen" }));
   const leftTools = el("div", { class: "v2-tools" });
@@ -5473,6 +5494,7 @@ window.tutuSite.appReady = true;
     document.querySelectorAll("#exams .exam").forEach(b => b.hidden = !TutuV2Core.score($("maskSearch").value, b.textContent));
     // Com busca, os grupos abrem sozinhos e somem os que não têm resultado.
     $("exams").classList.toggle("buscando", !!q);
+    document.querySelectorAll("#exams .exam-sub").forEach(g => g.hidden = !!q && !g.querySelector(".exam:not([hidden])"));
     document.querySelectorAll("#exams .exam-bloco").forEach(g => g.hidden = !!q && !g.querySelector(".exam:not([hidden])"));
   };
   const render = renderExams;
@@ -14889,44 +14911,36 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
   const G = () => window.tutuSite?.gh;
   const plain = text => String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const idOf = item => "leorad-" + encodeURIComponent(JSON.stringify([item.conjunto, item.id]));
+  const aberto = new Set();
+  function linha(item) {
+    const card = ui.el("article", { class: "leorad-card mapa-linha" });
+    const barra = ui.el("div", { class: "mapa-linha-i" });
+    const pre = ui.el("pre", { hidden: "" }, item.texto);
+    const prev = ui.button("Prévia", () => { pre.hidden = !pre.hidden; }, { class: "mapa-previa", "aria-label": "Prévia do texto", title: "Prévia do texto" });
+    const dica = [item.gatilho, item.atalho].filter(Boolean).join(" · ");
+    barra.append(ui.el("span", { class: "mapa-item-nome", title: item.nome }, item.nome), ui.el("span", { class: "mapa-dica" }, dica), prev);
+    barra.append(ui.button("Usar no laudo", () => {
+      const id = idOf(item);
+      if (!EXAMS.some(ex => ex.id === id)) EXAMS.push({ id, name: item.nome, code: autoCode(item.nome), proto: "LeoRad", mask: plain(item.texto), voz: [], groups: [], mine: true, custom: true, tipo: "laudo" });
+      renderExams(); selectTab("laudo"); selectExam(id, true); dialog.close();
+    }));
+    barra.append(ui.button("Copiar texto", async () => {
+      try { await navigator.clipboard.writeText(item.texto); status.textContent = "Texto copiado."; }
+      catch (_) { status.textContent = "Não foi possível copiar. Selecione o texto na prévia."; }
+    }));
+    if (typeof loadMask === "function") barra.append(ui.button("Salvar nas minhas máscaras", () => {
+      dialog.close(); openModal("mascModal"); loadMask(null);
+      $("mNome").value = item.nome; $("mVoz").value = item.gatilho || "";
+      $("mTexto").innerHTML = textToEditable(plain(item.texto));
+      $("mNome").focus();
+    }, { class: "mapa-salvar" }));
+    card.append(barra, pre);
+    return card;
+  }
   function render() {
-    list.replaceChildren();
-    const q = fold(search.value.trim());
-    const groups = new Map();
-    for (const item of cache || []) {
-      if (q && !fold(item.nome + " " + (item.gatilho || "")).includes(q)) continue;
-      const key = JSON.stringify([item.grupo, item.conjunto]);
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push(item);
-    }
-    status.textContent = groups.size ? "" : "Nenhuma máscara encontrada.";
-    for (const items of groups.values()) {
-      const group = ui.el("section", { class: "leorad-group" });
-      group.append(ui.el("h3", {}, (items[0].grupo || "Sem grupo") + " · " + items[0].conjunto));
-      for (const item of items) {
-        const card = ui.el("article", { class: "leorad-card" });
-        const preview = ui.el("details");
-        preview.append(ui.el("summary", {}, "Prévia do texto"), ui.el("pre", {}, item.texto));
-        card.append(ui.el("h4", {}, item.nome), ui.el("p", {}, [item.gatilho, item.atalho].filter(Boolean).join(" · ")), preview);
-        card.append(ui.button("Usar no laudo", () => {
-          const id = idOf(item);
-          if (!EXAMS.some(ex => ex.id === id)) EXAMS.push({ id, name: item.nome, code: autoCode(item.nome), proto: "LeoRad", mask: plain(item.texto), voz: [], groups: [], mine: true, custom: true, tipo: "laudo" });
-          renderExams(); selectTab("laudo"); selectExam(id, true); dialog.close();
-        }));
-        card.append(ui.button("Copiar texto", async () => {
-          try { await navigator.clipboard.writeText(item.texto); status.textContent = "Texto copiado."; }
-          catch (_) { status.textContent = "Não foi possível copiar. Selecione o texto na prévia."; }
-        }));
-        if (typeof loadMask === "function") card.append(ui.button("Salvar nas minhas máscaras", () => {
-          dialog.close(); openModal("mascModal"); loadMask(null);
-          $("mNome").value = item.nome; $("mVoz").value = item.gatilho || "";
-          $("mTexto").innerHTML = textToEditable(plain(item.texto));
-          $("mNome").focus();
-        }));
-        group.append(card);
-      }
-      list.append(group);
-    }
+    const total = ui.mapaMascaras.render({ alvo: list, itens: cache || [], fonte: "leorad", busca: search.value, aberto, linha,
+      classe: ui.mapaMascaras.classificar, texto: item => item.nome + " " + (item.gatilho || "") });
+    status.textContent = total ? "" : "Nenhuma máscara encontrada.";
   }
   search.oninput = () => { if ((G()?.conectado ? G().conectado() : G()?.token) && cache) render(); };
   // A troca de chave invalida inclusive respostas que ainda estiverem em trânsito.
@@ -16082,43 +16096,34 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     if (version !== generation || token !== G()?.token) return null;
     return (cache = items);
   }
+  const aberto = new Set();
+  function linha(item) {
+    const card = ui.el("article", { class: "leorad-card mapa-linha" });
+    const barra = ui.el("div", { class: "mapa-linha-i" });
+    const pre = ui.el("pre", { hidden: "" }, item.texto);
+    const prev = ui.button("Prévia", () => { pre.hidden = !pre.hidden; }, { class: "mapa-previa", "aria-label": "Prévia do texto", title: "Prévia do texto" });
+    barra.append(ui.el("span", { class: "mapa-item-nome", title: item.nome }, item.nome), prev);
+    barra.append(ui.button("Usar no laudo", () => {
+      const ex = registrar(item);
+      selectTab("laudo"); selectExam(ex.id, true); dialog.close();
+    }));
+    barra.append(ui.button("Copiar texto", async () => {
+      try { await navigator.clipboard.writeText(item.texto); status.textContent = "Texto copiado."; }
+      catch (_) { status.textContent = "Não foi possível copiar. Selecione o texto na prévia."; }
+    }));
+    if (typeof loadMask === "function") barra.append(ui.button("Salvar nas minhas máscaras", () => {
+      dialog.close(); openModal("mascModal"); loadMask(null);
+      $("mNome").value = item.nome; $("mVoz").value = "";
+      $("mTexto").innerHTML = textToEditable(maskOf(item));
+      $("mNome").focus();
+    }, { class: "mapa-salvar" }));
+    card.append(barra, pre);
+    return card;
+  }
   function render() {
-    list.replaceChildren();
-    const q = fold(search.value.trim());
-    const groups = new Map();
-    for (const item of cache || []) {
-      if (q && !fold([item.nome, item.escopo, item.grupo, item.subgrupo].join(" ")).includes(q)) continue;
-      const key = [item.escopo, item.grupo, item.subgrupo].filter(Boolean).join(" › ") || "Sem grupo";
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push(item);
-    }
-    status.textContent = groups.size ? "" : "Nenhuma máscara encontrada.";
-    for (const [title, items] of groups) {
-      const group = ui.el("section", { class: "leorad-group" });
-      group.append(ui.el("h3", {}, title));
-      for (const item of items) {
-        const card = ui.el("article", { class: "leorad-card" });
-        const preview = ui.el("details");
-        preview.append(ui.el("summary", {}, "Prévia do texto"), ui.el("pre", {}, item.texto));
-        card.append(ui.el("h4", {}, item.nome), preview);
-        card.append(ui.button("Usar no laudo", () => {
-          const ex = registrar(item);
-          selectTab("laudo"); selectExam(ex.id, true); dialog.close();
-        }));
-        card.append(ui.button("Copiar texto", async () => {
-          try { await navigator.clipboard.writeText(item.texto); status.textContent = "Texto copiado."; }
-          catch (_) { status.textContent = "Não foi possível copiar. Selecione o texto na prévia."; }
-        }));
-        if (typeof loadMask === "function") card.append(ui.button("Salvar nas minhas máscaras", () => {
-          dialog.close(); openModal("mascModal"); loadMask(null);
-          $("mNome").value = item.nome; $("mVoz").value = "";
-          $("mTexto").innerHTML = textToEditable(maskOf(item));
-          $("mNome").focus();
-        }));
-        group.append(card);
-      }
-      list.append(group);
-    }
+    const total = ui.mapaMascaras.render({ alvo: list, itens: cache || [], fonte: "pacs", busca: search.value, aberto, linha,
+      classe: ui.mapaMascaras.classificar, texto: item => [item.nome, item.escopo, item.grupo, item.subgrupo].join(" ") });
+    status.textContent = total ? "" : "Nenhuma máscara encontrada.";
   }
   search.oninput = () => { if (conectado() && cache) render(); };
   window.tutuSite?.onChave?.(() => { cache = pending = null; generation++; list.replaceChildren(); });
@@ -16430,6 +16435,149 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     if (token !== lastToken) { lastToken = token; loadPrivate(); }
   }, 1500);
   init();
+})();
+
+/* Mapa das máscaras (PACS e LeoRad): Modalidade › Grande área › máscaras, em árvore retrátil, com ordem arrastável salva no navegador. */
+(() => {
+  "use strict";
+  const ui = window.tutuV2;
+  if (!ui) return;
+  const MODS = ["US", "TC", "RM", "RX", "Outras"];
+  const AREAS = ["Neuro", "Colunas", "Cabeça e pescoço", "Tórax", "Abdome", "Pelve", "Musculoesquelético", "Vascular/Doppler", "Mama", "Obstetrícia/GO", "Pediatria", "Intervenção", "Outros"];
+  const fold = s => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+  const txt = s => " " + fold(s).replace(/[^a-z0-9]+/g, " ").trim() + " ";
+  const R = (...w) => new RegExp("\\b(?:" + w.join("|") + ")", "i");
+  const MOD_GRUPO = { ct: "TC", tc: "TC", mr: "RM", rm: "RM", us: "US", usg: "US", cr: "RX", dr: "RX", rx: "RX" };
+  const MOD_NOME = [["TC", /\b(?:tc|ct|tomo\w*|angiotc)\b/], ["RM", /\b(?:rm|mr|resso\w*|angiorm|colangiorm)\b/],
+    ["US", /\b(?:us|usg|eco|ecografia|ultra\w*|doppler)\b/], ["RX", /\b(?:rx|cr|dr|radiograf\w*|raio x)\b/]];
+  // Ordem importa: a primeira regra que casar define a área.
+  const REGRAS = [
+    ["Intervenção", R("interven", "bloqueio", "biopsia", "puncao", "drenagem", "infiltrac", "ablac", "embolizac", "paaf", "cateter")],
+    ["Colunas", R("coluna", "lombar", "lombossacr", "sacro", "coccix", "plexo", "raque", "medula", "espinhal", "vertebr")],
+    ["Obstetrícia/GO", R("obstet", "morfo", "gesta", "gravid", "feto", "fetal", "trimestre", "translucencia", "nucal", "ginecolog", "transvaginal", "endovaginal", "utero", "ovario", "endometri", "go ")],
+    ["Mama", R("mama", "mamar", "mamo")],
+    ["Pediatria", R("pediatr", "infantil", "neonat", "lactente", "puberal", "fontanela", "pilorica", "invaginac")],
+    ["Cabeça e pescoço", R("pescoco", "tireoid", "paratireoid", "salivar", "parotid", "laringe", "faringe", "seios da face", "face ", "orbita", "ouvido", "mastoid", "temporais", "cavum", "mandibul", "atm ", "glandula", "linfonod")],
+    ["Neuro", R("cranio", "encefal", "cerebr", "hipofis", "sela ", "neuro", "avc", "transcranian", "fossa posterior", "craniano", "epilepsia", "head")],
+    ["Vascular/Doppler", R("doppler", "vascular", "venos", "arterial", "aorta", "angio", "carotid", "variz", "trombose", "tvp")],
+    ["Tórax", R("torax", "toracic", "pulmon", "chest", "mediastin", "cardi", "coracao", "coronar", "costela", "pleura", "calcio")],
+    ["Abdome", R("abdom", "figado", "hepat", "pancreas", "baco", "rim ", "renal", "rins", "urinari", "adrenal", "intestin", "apendic", "enterografia", "colangio", "biliar", "vesicula", "hernia", "uro ")],
+    ["Pelve", R("pelve", "pelvic", "bexiga", "prostat", "reto ", "retal", "escrot", "testicul")],
+    ["Musculoesquelético", R("msk", "joelho", "ombro", "quadril", "tornozelo", "punho", "mao ", "maos", "cotovelo", "pe ", "pes ", "coxa", "perna", "braco", "antebraco", "femur", "tibia", "tendao", "articula", "osso", "osseo", "ossea", "clavicula", "bacia", "sacroiliac", "mmss", "mmii", "membro", "partes moles", "escoliose", "idade ossea")]
+  ];
+  const area = t => { for (const [nome, re] of REGRAS) if (re.test(t)) return nome; return null; };
+  /* item: { nome, grupo, subgrupo, conjunto }; devolve { mod, area }. Subgrupo genérico ("Qualquer um") cai no nome. */
+  function classificar(item) {
+    const nome = txt(item?.nome), resto = txt([item?.subgrupo, item?.grupo, item?.conjunto].filter(Boolean).join(" "));
+    let mod = MOD_GRUPO[fold(item?.grupo).trim()] || null;
+    if (!mod) for (const [m, re] of MOD_NOME) if (re.test(nome) || re.test(resto)) { mod = m; break; }
+    let a = area(nome);
+    if (!a && /\bcervical\b/.test(nome)) a = mod === "US" ? "Cabeça e pescoço" : "Colunas";
+    if (a === "Neuro" && /\bcervical\b/.test(nome) && !/cranio|encefal/.test(nome)) a = "Colunas";
+    return { mod: mod || "Outras", area: a || area(resto) || "Outros" };
+  }
+  const store = {
+    get: k => { try { return JSON.parse(localStorage.getItem(k) || "null"); } catch (_) { return null; } },
+    set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch (_) { /* sem armazenamento */ } }
+  };
+  const chaveOrdem = fonte => "tutu.mapaMascaras.ordem." + fonte;
+  const ordenar = (container, saved) => {
+    const ctx = container.dataset.ctx, ks = saved?.[ctx];
+    if (!ks) return;
+    const nodes = [...container.children].filter(n => n.dataset.k != null);
+    const pos = n => { const i = ks.indexOf(n.dataset.k); return i < 0 ? 1e6 : i; };
+    nodes.map((n, i) => [n, i]).sort((a, b) => pos(a[0]) - pos(b[0]) || a[1] - b[1]).forEach(([n]) => container.append(n));
+  };
+  /* Arrasta filhos diretos de um container (mesmo ctx); ao soltar, grava a ordem do container. */
+  let arrastando = null;
+  function arrastavel(container, aoSoltar) {
+    container.addEventListener("dragstart", e => {
+      const n = e.target.closest?.("[data-k]");
+      if (!n || n.parentElement !== container) return;
+      arrastando = n; e.stopPropagation();
+      e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", n.dataset.k);
+      n.classList.add("mapa-arrasto");
+    });
+    container.addEventListener("dragover", e => {
+      if (!arrastando || arrastando.parentElement !== container) return;
+      const alvo = e.target.closest?.("[data-k]");
+      e.preventDefault(); e.stopPropagation();
+      if (!alvo || alvo.parentElement !== container || alvo === arrastando) return;
+      const r = (alvo.querySelector(":scope > summary, :scope > .mapa-linha") || alvo).getBoundingClientRect();
+      container.insertBefore(arrastando, e.clientY < r.top + r.height / 2 ? alvo : alvo.nextSibling);
+    });
+    container.addEventListener("drop", e => { if (arrastando?.parentElement === container) { e.preventDefault(); e.stopPropagation(); } });
+    container.addEventListener("dragend", () => {
+      if (!arrastando) return;
+      arrastando.classList.remove("mapa-arrasto");
+      if (arrastando.parentElement === container) aoSoltar(container);
+      arrastando = null;
+    });
+  }
+  const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  /* opts: { alvo, itens, fonte, busca, classe(item)->{mod,area}, linha(item)->Element, texto(item)->string, aberto: Set } */
+  function render(opts) {
+    const { alvo, itens, fonte } = opts, q = fold(opts.busca || "").trim();
+    const aberto = opts.aberto, saved = store.get(chaveOrdem(fonte)) || {};
+    alvo.replaceChildren(); alvo.classList.add("mapa-arvore");
+    const topo = mk("div", "mapa-barra");
+    const abrir = mk("button", "mapa-mini", "Abrir tudo"), fechar = mk("button", "mapa-mini", "Fechar tudo"), rest = mk("button", "mapa-mini mapa-restaurar", "restaurar ordem");
+    for (const b of [abrir, fechar, rest]) b.type = "button";
+    abrir.onclick = () => { alvo.querySelectorAll("details").forEach(d => { d.open = true; if (d.dataset.id) aberto.add(d.dataset.id); }); };
+    fechar.onclick = () => { alvo.querySelectorAll("details").forEach(d => { d.open = false; if (d.dataset.id) aberto.delete(d.dataset.id); }); };
+    rest.title = "Voltar à ordem padrão (modalidades, áreas e máscaras)";
+    rest.onclick = () => { store.set(chaveOrdem(fonte), null); render(opts); };
+    topo.append(abrir, fechar, rest);
+    const raiz = mk("div", "mapa-raiz"); raiz.dataset.ctx = "mods";
+    const porMod = new Map();
+    let total = 0;
+    for (const item of itens) {
+      if (q && !fold(opts.texto(item)).includes(q)) continue;
+      const c = opts.classe(item);
+      if (!porMod.has(c.mod)) porMod.set(c.mod, new Map());
+      const m = porMod.get(c.mod);
+      if (!m.has(c.area)) m.set(c.area, []);
+      m.get(c.area).push(item); total++;
+    }
+    const salvar = cont => {
+      const s = store.get(chaveOrdem(fonte)) || {};
+      s[cont.dataset.ctx] = [...cont.children].filter(n => n.dataset.k != null).map(n => n.dataset.k);
+      store.set(chaveOrdem(fonte), s);
+    };
+    const ramo = (id, titulo, n, cls) => {
+      const d = mk("details", "mapa-ramo " + cls); d.dataset.id = id;
+      d.open = !!q || aberto.has(id);
+      const s = mk("summary", "mapa-resumo"); s.draggable = true; s.title = "Arraste para reordenar";
+      s.append(mk("span", "mapa-nome", titulo), mk("span", "mapa-n", String(n)));
+      d.append(s);
+      d.addEventListener("toggle", () => { if (q) return; d.open ? aberto.add(id) : aberto.delete(id); });
+      return d;
+    };
+    const nMod = Math.max(MODS.length, 1);
+    for (const mod of [...porMod.keys()].sort((a, b) => (MODS.indexOf(a) + 1 || nMod + 1) - (MODS.indexOf(b) + 1 || nMod + 1))) {
+      const areas = porMod.get(mod);
+      const dm = ramo(fonte + "|" + mod, mod, [...areas.values()].reduce((s, l) => s + l.length, 0), "mapa-mod");
+      dm.dataset.k = mod; dm.dataset.mod = mod;
+      const ca = mk("div", "mapa-filhos"); ca.dataset.ctx = "areas:" + mod;
+      for (const a of [...areas.keys()].sort((x, y) => (AREAS.indexOf(x) + 1 || 99) - (AREAS.indexOf(y) + 1 || 99))) {
+        const lista = areas.get(a).slice().sort((x, y) => String(x.nome).localeCompare(String(y.nome), "pt-BR", { numeric: true }));
+        const da = ramo(fonte + "|" + mod + "|" + a, a, lista.length, "mapa-area");
+        da.dataset.k = a; da.dataset.area = a;
+        const ci = mk("div", "mapa-filhos"); ci.dataset.ctx = "itens:" + mod + "|" + a;
+        for (const item of lista) {
+          const l = opts.linha(item); l.dataset.k = String(item.id); l.draggable = true; ci.append(l);
+        }
+        ordenar(ci, saved); arrastavel(ci, salvar);
+        da.append(ci); ca.append(da);
+      }
+      ordenar(ca, saved); arrastavel(ca, salvar);
+      dm.append(ca); raiz.append(dm);
+    }
+    ordenar(raiz, saved); arrastavel(raiz, salvar);
+    alvo.append(topo, raiz);
+    return total;
+  }
+  ui.mapaMascaras = { classificar, render, MODS, AREAS, chaveOrdem };
 })();
 
 /* Casamento local de falas completas; nunca procura comandos dentro do laudo. */
