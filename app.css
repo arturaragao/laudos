@@ -1150,9 +1150,7 @@ body.tutu-v2.sepia-night #setModal.v2-settings { background:rgba(15,12,9,.68); }
 #sugArvore .sug-cnt, #sugArvore .sug-freq { flex:0 0 auto; font-style:normal; font-size:11px; color:var(--muted); white-space:nowrap; }
 #sugArvore .sug-vazio { margin:8px 2px; font-size:12px; color:var(--muted); }
 .sug-dica { margin:2px 0 0; font-size:11px; color:var(--muted); }
-#mascarasLeoradDialog, #mascarasPacsDialog { width:min(760px, calc(100vw - 32px)); max-height:85vh; overflow:auto; color:var(--text); background:var(--paper); border:1px solid var(--line); border-radius:12px; padding:20px; }
-#mascarasLeoradDialog::backdrop, #mascarasPacsDialog::backdrop { background:rgb(0 0 0 / .35); }
-#mascarasLeoradSearch, #mascarasPacsSearch { width:100%; margin-top:12px; }
+
 .leorad-card { border-top:1px solid var(--line); padding:12px 0; }
 .leorad-card h4, .leorad-card p { margin:4px 0; }
 .leorad-card pre { white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; }
@@ -1825,34 +1823,51 @@ body.tutu-v2, .tutu-v2 #tutuApp, .tutu-v2 button, .tutu-v2 input, .tutu-v2 selec
 #v2Lupa b { display:inline-flex; vertical-align:middle; }
 #tutuApp:not(.right-mini) #v2Lupa .v2-calc-ico { width:15px; height:15px; }
 
-/* Mapa das máscaras (16/12/2026): árvore retrátil, linhas finas, tons pastéis do tema atual. */
-.mapa-barra { display:flex; gap:6px; align-items:center; margin:8px 0 6px; }
-#mascarasPacsDialog .mapa-barra button.mapa-mini, #mascarasLeoradDialog .mapa-barra button.mapa-mini { border:0; background:transparent; color:var(--muted); font-size:11px; padding:2px 8px; border-radius:999px; cursor:pointer; }
-#mascarasPacsDialog .mapa-barra button.mapa-mini:hover, #mascarasLeoradDialog .mapa-barra button.mapa-mini:hover { background:var(--p-blue); color:var(--text); }
-.mapa-barra .mapa-restaurar { margin-left:auto; opacity:.7; }
-.mapa-raiz, .mapa-filhos { display:flex; flex-direction:column; gap:2px; }
-.mapa-ramo > summary { display:flex; align-items:center; gap:6px; min-height:26px; padding:2px 8px; border-radius:8px; cursor:pointer; list-style:none; font-size:13px; user-select:none; }
+/* Mapa das máscaras (16/12/2026, rodada 2): mesmo desenho do diálogo Ferramentas; topo fixo, só a lista rola; sem roxo. */
+.mapa-dialog, .mapa-dialog * { box-sizing:border-box; }
+.mapa-dialog { position:fixed; inset:auto; top:5dvh; left:50%; transform:translateX(-50%); margin:0; z-index:10000; width:min(860px, calc(100vw - 24px)); height:min(88dvh, 860px); max-height:none; padding:0; overflow:hidden;
+  border:1px solid var(--line, #d0d7de); border-radius:16px; background:var(--paper, #fff); color:var(--text, #1f2328); box-shadow:0 22px 60px rgba(0,0,0,.32), 0 0 0 100vmax rgba(15,18,24,.38); }
+.mapa-dialog[open] { display:flex; flex-direction:column; }
+.mapa-dialog::backdrop { background:rgba(15,18,24,.52); backdrop-filter:blur(3px); }
+.mapa-head { flex:none; display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px 20px; border-bottom:1px solid var(--line, #d0d7de); background:var(--panel, #f6f4ef); }
+.mapa-head h2 { margin:0; font-size:17px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.mapa-dialog button.mapa-fechar { border:1px solid var(--line, #d0d7de); background:var(--paper, #fff); color:var(--text); border-radius:10px; padding:6px 14px; font:inherit; font-size:13px; cursor:pointer; }
+.mapa-busca { flex:none; padding:14px 20px 4px; }
+.mapa-dialog input[type=search] { width:100%; margin:0; padding:10px 14px; border-radius:10px; border:1px solid var(--line, #d0d7de); background:var(--panel, #f6f4ef); color:inherit; font:inherit; font-size:14.5px; outline:none; box-shadow:none; appearance:none; }
+.mapa-dialog input[type=search]:focus { border-color:var(--accent, #8a5a2b); box-shadow:0 0 0 3px color-mix(in srgb, var(--accent, #8a5a2b) 20%, transparent); }
+.mapa-status { margin:4px 0 0; font-size:12px; color:var(--muted); min-height:0; }
+.mapa-status:empty { display:none; }
+.mapa-lista { flex:1 1 auto; min-height:0; overflow-y:auto; overflow-anchor:none; padding:4px 20px 20px; }
+.mapa-barra { display:flex; gap:6px; align-items:center; margin:8px 0 2px; }
+.mapa-dialog .mapa-barra button.mapa-mini { border:0; background:transparent; color:var(--muted); font-size:12px; padding:3px 10px; border-radius:999px; cursor:pointer; }
+.mapa-dialog .mapa-barra button.mapa-mini:hover { background:var(--p-blue); color:var(--text); }
+.mapa-barra .mapa-restaurar { margin-left:auto; opacity:.75; }
+.mapa-raiz, .mapa-filhos { display:flex; flex-direction:column; gap:4px; }
+.mapa-raiz { padding-top:6px; }
+.mapa-ramo > summary { display:flex; align-items:center; gap:8px; min-height:30px; padding:3px 12px; border-radius:12px; cursor:pointer; list-style:none; font-size:13.5px; user-select:none; }
 .mapa-ramo > summary::-webkit-details-marker { display:none; }
 .mapa-ramo > summary::before { content:"▸"; font-size:10px; color:var(--muted); transition:transform .12s; }
 .mapa-ramo[open] > summary::before { transform:rotate(90deg); }
-.mapa-mod > summary { background:var(--p-blue); font-weight:700; }
-.mapa-area > summary { background:var(--p-lilac); font-weight:600; font-size:12.5px; }
+.mapa-mod > summary { background:color-mix(in srgb, var(--p-blue) 70%, #6f8fa8); font-weight:700; }
+.mapa-area > summary { background:var(--p-blue); font-weight:600; font-size:13px; }
 .mapa-ramo > summary:hover { filter:brightness(.97); }
 .mapa-nome { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.mapa-n { font-weight:500; font-size:11px; color:var(--muted); background:var(--paper); border-radius:999px; padding:0 7px; }
-.mapa-mod > .mapa-filhos { margin:2px 0 4px 10px; }
-.mapa-area > .mapa-filhos { margin:1px 0 4px 14px; border-left:2px solid var(--line); padding-left: 6px; }
+.mapa-n { font-weight:600; font-size:11px; color:var(--muted); background:var(--paper); border-radius:999px; padding:1px 8px; }
+.mapa-mod > .mapa-filhos { margin:4px 0 6px 12px; }
+.mapa-area > .mapa-filhos { margin:3px 0 6px 12px; }
 .mapa-arrasto { opacity:.45; }
-#mascarasLeoradDialog .mapa-linha, #mascarasPacsDialog .mapa-linha { border-top:0; padding:0; }
-.mapa-linha { border-radius:8px; }
-.mapa-linha:hover { background:var(--p-green); }
-.mapa-linha-i { display:flex; align-items:center; gap:4px; min-height:26px; padding:0 4px 0 6px; }
-.mapa-item-nome { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12.5px; }
+.mapa-linha { padding:0; border:1px solid var(--line, #d0d7de); border-radius:12px; background:var(--panel, #faf8f4); }
+.mapa-linha:hover { background:var(--paper, #fff); }
+.mapa-linha-i { display:flex; align-items:center; gap:4px; min-height:30px; padding:0 8px 0 12px; }
+.mapa-item-nome { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px; user-select:none; }
 .mapa-dica { flex:none; font-size:11px; color:var(--muted); }
-#mascarasPacsDialog .mapa-linha-i button, #mascarasLeoradDialog .mapa-linha-i button { margin:0; padding:0 8px; font-size:11px; line-height:18px; height:20px; border-radius:999px; flex:none; color:var(--muted); background:transparent; border-color:transparent; }
-#mascarasPacsDialog .mapa-linha-i button:hover, #mascarasLeoradDialog .mapa-linha-i button:hover { background:var(--p-blue); color:var(--text); }
-.mapa-linha pre { margin:2px 6px 6px; padding:8px 10px; border-radius:8px; background:var(--paper); font-size:12px; max-height:240px; overflow:auto; }
-.mapa-linha pre[hidden] { display:none; }
+.mapa-dialog .mapa-linha .mapa-linha-i button { margin:0; align-self:center; box-shadow:none; padding:0 9px; font-size:11.5px; line-height:20px; height:22px; border-radius:999px; flex:none; color:var(--muted); background:transparent; border:1px solid transparent; cursor:pointer; opacity:0; transition:opacity .1s; }
+.mapa-linha:hover .mapa-linha-i button, .mapa-linha:focus-within .mapa-linha-i button { opacity:1; }
+@media (hover:none) { .mapa-dialog .mapa-linha .mapa-linha-i button { opacity:1; } }
+.mapa-dialog .mapa-linha .mapa-linha-i button:hover { background:var(--p-blue); color:var(--text); }
+.mapa-folha { margin:2px 10px 10px; padding:14px 18px; background:#fff; color:#111; border:1px solid var(--line); border-radius:8px; max-height:280px; overflow:auto; font-size:12pt; box-shadow:0 1px 3px rgba(0,0,0,.08); }
+.mapa-folha[hidden] { display:none; }
+.mapa-folha p { margin:0; }
 /* Painel flutuante: fileiras finas e subgrupos por área */
 #exams .exam-sub { display:flex; flex-direction:column; margin-left:8px; }
 #exams .exam-sub[hidden] { display:none; }
@@ -1860,7 +1875,6 @@ body.tutu-v2, .tutu-v2 #tutuApp, .tutu-v2 button, .tutu-v2 input, .tutu-v2 selec
 #exams .exam-sub.fechado > .exam { display:none; }
 #exams:not(.buscando) .exam-bloco.fechado > .exam-sub { display:none; }
 #exams .exam-sub > .exam, #exams .exam-bloco > .exam { padding:2px 8px; min-height:24px; font-size:12.5px; line-height:1.25; grid-template-columns:1fr auto; align-items:center; gap:0 8px; }
-#exams .exam .proto { font-size:10.5px; }
+#exams .exam .proto { font-size:10.5px; white-space:nowrap; }
 #exams.buscando .exam-sub.fechado > .exam { display:grid; }
 #exams .exam .name { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
-#exams .exam .proto { white-space:nowrap; }

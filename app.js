@@ -1,4 +1,4 @@
-window.__SITE_VERSION__ = "112f394 · 16/12 19:41";
+window.__SITE_VERSION__ = "8c13f37 · 16/12 20:04";
 /* ============ FORMATAÇÃO ============ */
 const FORMAT = {
   font: "Arial", size: "11pt",
@@ -710,6 +710,7 @@ function loadModel(ex){
   pushVersion("Modelo"); updateCount(); updVolHint(); scheduleCaseSave();
   const a = document.activeElement;
   if (!a || a === document.body || a === sheet) cursorAfterModel();
+  try{ syncFmtSelects(true); }catch(e){}
 }
 /* cursor numa linha nova logo abaixo da última linha escrita da máscara */
 function cursorAfterModel(){
@@ -2551,6 +2552,51 @@ function withSheetSelection(fn){
   try{ fn(); } finally { document.execCommand("styleWithCSS", false, false); }
   scheduleEditVersion();
 }
+/* 16/12/2026 (Artur): os seletores mostram a formatação REAL do cursor (ex.: máscara do PACS em Times 12), não só o padrão do documento.
+   Cursor em linha vazia = fonte predominante do documento (e a linha vazia já passa a usá-la, para o que for digitado combinar). */
+function fmtOfEl(el){
+  const cs = getComputedStyle(el);
+  const font = cs.fontFamily.split(",")[0].replace(/["']/g, "").trim();
+  // Na tela o site força um tamanho único (--screen-size); o tamanho real do laudo está no estilo em linha (pt).
+  let size = null;
+  for (let n = el; n && n !== $("laudo").parentElement; n = n.parentElement){
+    const m = /^([\d.]+)pt$/.exec(n.style?.fontSize || ""); if (m){ size = String(parseFloat(m[1])); break; }
+    if (n === $("laudo")) break;
+  }
+  if (!size) size = String(Math.round(parseFloat(cs.fontSize) * 0.75 * 2) / 2);
+  return { font, size };
+}
+function predominantFmt(){
+  const cont = new Map(); let best = null, n = 0;
+  $("laudo").querySelectorAll(":scope > p, :scope > div, li").forEach(b => {
+    if (!b.textContent.trim()) return;
+    const f = fmtOfEl(b), k = f.font + "|" + f.size, c = (cont.get(k) || 0) + 1; cont.set(k, c);
+    if (c > n){ n = c; best = f; }
+  });
+  return best;
+}
+function setFmtSelects(f){
+  for (const [id, v] of [["fontSel", f.font], ["sizeSel", f.size]]){
+    const sel = $(id); if (![...sel.options].some(o => o.value === v)){ const o = document.createElement("option"); o.value = v; o.textContent = v.replace(".", ","); sel.append(o); }
+    sel.value = v;
+  }
+}
+function syncFmtSelects(forcarPredominante){
+  const s = getSelection();
+  if (!s.rangeCount || !$("laudo").contains(s.anchorNode)){ if (forcarPredominante){ const p = predominantFmt(); if (p) setFmtSelects(p); } return; }
+  let el = s.anchorNode.nodeType === 1 ? s.anchorNode : s.anchorNode.parentElement; if (!el) return;
+  if (el === $("laudo")) el = $("laudo").lastElementChild || el;
+  const bloco = el.closest("#laudo > p, #laudo > div, #laudo li") || el;
+  if (forcarPredominante || (bloco !== $("laudo") && !bloco.textContent.trim())){
+    const pred = predominantFmt();
+    if (pred){
+      if (forcarPredominante && bloco !== $("laudo") && !bloco.textContent.trim()){ bloco.style.fontFamily = `"${pred.font}"`; bloco.style.fontSize = pred.size + "pt"; }
+      setFmtSelects(pred); return;
+    }
+  }
+  setFmtSelects(fmtOfEl(el.nodeType === 1 ? el : el.parentElement));
+}
+document.addEventListener("selectionchange", () => { try{ syncFmtSelects(false); }catch(e){} });
 $("fontSel").onchange = () => withSheetSelection(() => document.execCommand("fontName", false, $("fontSel").value));
 $("sizeSel").onchange = () => withSheetSelection(() => {
   document.execCommand("fontSize", false, "7");
@@ -14888,57 +14934,219 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
   };
 })();
 
+/* Mapa das máscaras (PACS e LeoRad): Modalidade › Grande área › máscaras, em árvore retrátil, com ordem arrastável salva no navegador. */
+(() => {
+  "use strict";
+  const ui = window.tutuV2;
+  if (!ui) return;
+  const MODS = ["US", "TC", "RM", "RX", "Outras"];
+  const AREAS = ["Neuro", "Colunas", "Cabeça e pescoço", "Tórax", "Abdome", "Pelve", "Musculoesquelético", "Vascular/Doppler", "Mama", "Obstetrícia/GO", "Pediatria", "Intervenção", "Outros"];
+  const fold = s => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+  const txt = s => " " + fold(s).replace(/[^a-z0-9]+/g, " ").trim() + " ";
+  const R = (...w) => new RegExp("\\b(?:" + w.join("|") + ")", "i");
+  const MOD_GRUPO = { ct: "TC", tc: "TC", mr: "RM", rm: "RM", us: "US", usg: "US", cr: "RX", dr: "RX", rx: "RX" };
+  const MOD_NOME = [["TC", /\b(?:tc|ct|tomo\w*|angiotc)\b/], ["RM", /\b(?:rm|mr|resso\w*|angiorm|colangiorm)\b/],
+    ["US", /\b(?:us|usg|eco|ecografia|ultra\w*|doppler)\b/], ["RX", /\b(?:rx|cr|dr|radiograf\w*|raio x)\b/]];
+  // Ordem importa: a primeira regra que casar define a área.
+  const REGRAS = [
+    ["Intervenção", R("interven", "bloqueio", "biopsia", "puncao", "drenagem", "infiltrac", "ablac", "embolizac", "paaf", "cateter")],
+    ["Colunas", R("coluna", "lombar", "lombossacr", "sacro", "coccix", "plexo", "raque", "medula", "espinhal", "vertebr")],
+    ["Obstetrícia/GO", R("obstet", "morfo", "gesta", "gravid", "feto", "fetal", "trimestre", "translucencia", "nucal", "ginecolog", "transvaginal", "endovaginal", "utero", "ovario", "endometri", "go ")],
+    ["Mama", R("mama", "mamar", "mamo")],
+    ["Pediatria", R("pediatr", "infantil", "neonat", "lactente", "puberal", "fontanela", "pilorica", "invaginac")],
+    ["Cabeça e pescoço", R("pescoco", "tireoid", "paratireoid", "salivar", "parotid", "laringe", "faringe", "seios da face", "face ", "orbita", "ouvido", "mastoid", "temporais", "cavum", "mandibul", "atm ", "glandula", "linfonod")],
+    ["Neuro", R("cranio", "encefal", "cerebr", "hipofis", "sela ", "neuro", "avc", "transcranian", "fossa posterior", "craniano", "epilepsia", "head")],
+    ["Vascular/Doppler", R("doppler", "vascular", "venos", "arterial", "aorta", "angio", "carotid", "variz", "trombose", "tvp")],
+    ["Tórax", R("torax", "toracic", "pulmon", "chest", "mediastin", "cardi", "coracao", "coronar", "costela", "pleura", "calcio")],
+    ["Abdome", R("abdom", "figado", "hepat", "pancreas", "baco", "rim ", "renal", "rins", "urinari", "adrenal", "intestin", "apendic", "enterografia", "colangio", "biliar", "vesicula", "hernia", "uro ")],
+    ["Pelve", R("pelve", "pelvic", "bexiga", "prostat", "reto ", "retal", "escrot", "testicul")],
+    ["Musculoesquelético", R("msk", "joelho", "ombro", "quadril", "tornozelo", "punho", "mao ", "maos", "cotovelo", "pe ", "pes ", "coxa", "perna", "braco", "antebraco", "femur", "tibia", "tendao", "articula", "osso", "osseo", "ossea", "clavicula", "bacia", "sacroiliac", "mmss", "mmii", "membro", "partes moles", "escoliose", "idade ossea")]
+  ];
+  const area = t => { for (const [nome, re] of REGRAS) if (re.test(t)) return nome; return null; };
+  /* item: { nome, grupo, subgrupo, conjunto }; devolve { mod, area }. Subgrupo genérico ("Qualquer um") cai no nome. */
+  function classificar(item) {
+    const nome = txt(item?.nome), resto = txt([item?.subgrupo, item?.grupo, item?.conjunto].filter(Boolean).join(" "));
+    let mod = MOD_GRUPO[fold(item?.grupo).trim()] || null;
+    if (!mod) for (const [m, re] of MOD_NOME) if (re.test(nome) || re.test(resto)) { mod = m; break; }
+    let a = area(nome);
+    if (!a && /\bcervical\b/.test(nome)) a = mod === "US" ? "Cabeça e pescoço" : "Colunas";
+    if (a === "Neuro" && /\bcervical\b/.test(nome) && !/cranio|encefal/.test(nome)) a = "Colunas";
+    return { mod: mod || "Outras", area: a || area(resto) || "Outros" };
+  }
+  const store = {
+    get: k => { try { return JSON.parse(localStorage.getItem(k) || "null"); } catch (_) { return null; } },
+    set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch (_) { /* sem armazenamento */ } }
+  };
+  const chaveOrdem = fonte => "tutu.mapaMascaras.ordem." + fonte;
+  const ordenar = (container, saved) => {
+    const ctx = container.dataset.ctx, ks = saved?.[ctx];
+    if (!ks) return;
+    const nodes = [...container.children].filter(n => n.dataset.k != null);
+    const pos = n => { const i = ks.indexOf(n.dataset.k); return i < 0 ? 1e6 : i; };
+    nodes.map((n, i) => [n, i]).sort((a, b) => pos(a[0]) - pos(b[0]) || a[1] - b[1]).forEach(([n]) => container.append(n));
+  };
+  /* Arrasta filhos diretos de um container (mesmo ctx); ao soltar, grava a ordem do container. */
+  let arrastando = null;
+  function arrastavel(container, aoSoltar) {
+    container.addEventListener("dragstart", e => {
+      const n = e.target.closest?.("[data-k]");
+      if (!n || n.parentElement !== container) return;
+      arrastando = n; e.stopPropagation();
+      e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", n.dataset.k);
+      n.classList.add("mapa-arrasto");
+    });
+    container.addEventListener("dragover", e => {
+      if (!arrastando || arrastando.parentElement !== container) return;
+      const alvo = e.target.closest?.("[data-k]");
+      e.preventDefault(); e.stopPropagation();
+      if (!alvo || alvo.parentElement !== container || alvo === arrastando) return;
+      const r = (alvo.querySelector(":scope > summary, :scope > .mapa-linha") || alvo).getBoundingClientRect();
+      container.insertBefore(arrastando, e.clientY < r.top + r.height / 2 ? alvo : alvo.nextSibling);
+    });
+    container.addEventListener("drop", e => { if (arrastando?.parentElement === container) { e.preventDefault(); e.stopPropagation(); } });
+    container.addEventListener("dragend", () => {
+      if (!arrastando) return;
+      arrastando.classList.remove("mapa-arrasto");
+      if (arrastando.parentElement === container) aoSoltar(container);
+      arrastando = null;
+    });
+  }
+  const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  /* opts: { alvo, itens, fonte, busca, classe(item)->{mod,area}, linha(item)->Element, texto(item)->string, aberto: Set } */
+  function render(opts) {
+    const { alvo, itens, fonte } = opts, q = fold(opts.busca || "").trim();
+    const aberto = opts.aberto, saved = store.get(chaveOrdem(fonte)) || {};
+    alvo.replaceChildren(); alvo.classList.add("mapa-arvore");
+    const topo = opts.barra || mk("div", "mapa-barra");
+    topo.replaceChildren();
+    const abrir = mk("button", "mapa-mini", "Abrir tudo"), fechar = mk("button", "mapa-mini", "Fechar tudo"), rest = mk("button", "mapa-mini mapa-restaurar", "restaurar ordem");
+    for (const b of [abrir, fechar, rest]) b.type = "button";
+    abrir.onclick = () => { alvo.querySelectorAll("details").forEach(d => { d.open = true; if (d.dataset.id) aberto.add(d.dataset.id); }); };
+    fechar.onclick = () => { alvo.querySelectorAll("details").forEach(d => { d.open = false; if (d.dataset.id) aberto.delete(d.dataset.id); }); };
+    rest.title = "Voltar à ordem padrão (modalidades, áreas e máscaras)";
+    rest.onclick = () => { store.set(chaveOrdem(fonte), null); render(opts); };
+    topo.append(abrir, fechar, rest);
+    const raiz = mk("div", "mapa-raiz"); raiz.dataset.ctx = "mods";
+    const porMod = new Map();
+    let total = 0;
+    for (const item of itens) {
+      if (q && !fold(opts.texto(item)).includes(q)) continue;
+      const c = opts.classe(item);
+      if (!porMod.has(c.mod)) porMod.set(c.mod, new Map());
+      const m = porMod.get(c.mod);
+      if (!m.has(c.area)) m.set(c.area, []);
+      m.get(c.area).push(item); total++;
+    }
+    const salvar = cont => {
+      const s = store.get(chaveOrdem(fonte)) || {};
+      s[cont.dataset.ctx] = [...cont.children].filter(n => n.dataset.k != null).map(n => n.dataset.k);
+      store.set(chaveOrdem(fonte), s);
+    };
+    const ramo = (id, titulo, n, cls) => {
+      const d = mk("details", "mapa-ramo " + cls); d.dataset.id = id;
+      d.open = !!q || aberto.has(id);
+      const s = mk("summary", "mapa-resumo"); s.draggable = true; s.title = "Arraste para reordenar";
+      s.append(mk("span", "mapa-nome", titulo), mk("span", "mapa-n", String(n)));
+      d.append(s);
+      d.addEventListener("toggle", () => { if (q) return; d.open ? aberto.add(id) : aberto.delete(id); });
+      return d;
+    };
+    const nMod = Math.max(MODS.length, 1);
+    for (const mod of [...porMod.keys()].sort((a, b) => (MODS.indexOf(a) + 1 || nMod + 1) - (MODS.indexOf(b) + 1 || nMod + 1))) {
+      const areas = porMod.get(mod);
+      const dm = ramo(fonte + "|" + mod, mod, [...areas.values()].reduce((s, l) => s + l.length, 0), "mapa-mod");
+      dm.dataset.k = mod; dm.dataset.mod = mod;
+      const ca = mk("div", "mapa-filhos"); ca.dataset.ctx = "areas:" + mod;
+      for (const a of [...areas.keys()].sort((x, y) => (AREAS.indexOf(x) + 1 || 99) - (AREAS.indexOf(y) + 1 || 99))) {
+        const lista = areas.get(a).slice().sort((x, y) => String(x.nome).localeCompare(String(y.nome), "pt-BR", { numeric: true }));
+        const da = ramo(fonte + "|" + mod + "|" + a, a, lista.length, "mapa-area");
+        da.dataset.k = a; da.dataset.area = a;
+        const ci = mk("div", "mapa-filhos"); ci.dataset.ctx = "itens:" + mod + "|" + a;
+        for (const item of lista) {
+          const l = opts.linha(item); l.dataset.k = String(item.id); l.draggable = true; ci.append(l);
+        }
+        ordenar(ci, saved); arrastavel(ci, salvar);
+        da.append(ci); ca.append(da);
+      }
+      ordenar(ca, saved); arrastavel(ca, salvar);
+      dm.append(ca); raiz.append(dm);
+    }
+    ordenar(raiz, saved); arrastavel(raiz, salvar);
+    if (!opts.barra) alvo.append(topo);
+    alvo.append(raiz);
+    return total;
+  }
+  /* Estrutura igual à do diálogo Ferramentas: topo fixo (título, Fechar, busca, barra) e só a lista rola. */
+  function dialogo({ id, titulo, placeholder, rotulo }) {
+    const dialog = ui.el("dialog", { id, class: "mapa-dialog", "aria-labelledby": id + "Title" });
+    const fechar = ui.button("Fechar", () => dialog.close(), { class: "mapa-fechar" });
+    const head = ui.el("div", { class: "mapa-head" });
+    head.append(ui.el("h2", { id: id + "Title" }, titulo), fechar);
+    const wrap = ui.el("div", { class: "mapa-busca" });
+    const search = ui.el("input", { id: id.replace("Dialog", "Search"), type: "search", placeholder, "aria-label": rotulo });
+    const barra = ui.el("div", { class: "mapa-barra" });
+    const status = ui.el("p", { role: "status", class: "mapa-status" });
+    wrap.append(search, barra, status);
+    const list = ui.el("div", { id: id.replace("Dialog", "List"), class: "mapa-lista" });
+    dialog.append(head, wrap, list);
+    dialog.addEventListener("keydown", e => { if (e.key !== "Escape") return; e.preventDefault(); e.stopPropagation(); dialog.close(); });
+    (ui.bindBackdropClose || window.bindBackdropClose)?.(dialog, () => dialog.close());
+    document.body.append(dialog);
+    return { dialog, search, barra, status, list };
+  }
+  /* Prévia com a formatação do laudo (mesma função que carrega a máscara na folha): Times/Arial, centro, negrito+sublinhado. */
+  function folha(mask) {
+    const f = mk("div", "mapa-folha");
+    try { f.innerHTML = modelSheetHtml({ tipo: "laudo", mask }); } catch (_) { f.textContent = mask; }
+    return f;
+  }
+  /* Linha: duplo clique (fora dos botões) = Usar no laudo. */
+  function duploClique(card, usar) { card.addEventListener("dblclick", e => { if (e.target.closest("button")) return; getSelection()?.removeAllRanges(); usar(); }); card.title = "Duplo clique: usar no laudo"; }
+  ui.mapaMascaras = { classificar, render, dialogo, folha, duploClique, MODS, AREAS, chaveOrdem };
+})();
+
 /* Catálogo privado LeoRad: carregamento sob demanda, somente em memória. */
 (() => {
   "use strict";
   const ui = window.tutuV2;
   if (!ui) return;
   let cache = null, pending = null, generation = 0;
-  const dialog = ui.el("dialog", { id: "mascarasLeoradDialog", "aria-labelledby": "mascarasLeoradTitle" });
-  const search = ui.el("input", { id: "mascarasLeoradSearch", type: "search", placeholder: "Buscar nome ou gatilho…", "aria-label": "Buscar no LeoRad" });
-  const status = ui.el("p", { role: "status" });
-  const list = ui.el("div", { id: "mascarasLeoradList" });
-  dialog.append(ui.el("h2", { id: "mascarasLeoradTitle" }, "Máscaras LeoRad"),
-    ui.button("Fechar", () => dialog.close()), search, status, list);
-  dialog.addEventListener("keydown", event => {
-    if (event.key !== "Escape") return;
-    event.preventDefault();
-    event.stopPropagation();
-    dialog.close();
-  });
-  (ui.bindBackdropClose || window.bindBackdropClose)?.(dialog, () => dialog.close());
-  document.body.append(dialog);
+  const { dialog, search, barra, status, list } = ui.mapaMascaras.dialogo({ id: "mascarasLeoradDialog", titulo: "Máscaras LeoRad", placeholder: "Buscar nome ou gatilho…", rotulo: "Buscar no LeoRad" });
   const G = () => window.tutuSite?.gh;
   const plain = text => String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const idOf = item => "leorad-" + encodeURIComponent(JSON.stringify([item.conjunto, item.id]));
   const aberto = new Set();
   function linha(item) {
     const card = ui.el("article", { class: "leorad-card mapa-linha" });
-    const barra = ui.el("div", { class: "mapa-linha-i" });
-    const pre = ui.el("pre", { hidden: "" }, item.texto);
-    const prev = ui.button("Prévia", () => { pre.hidden = !pre.hidden; }, { class: "mapa-previa", "aria-label": "Prévia do texto", title: "Prévia do texto" });
+    const linhaI = ui.el("div", { class: "mapa-linha-i" });
+    let pre = null;
+    const prev = ui.button("Prévia", () => {
+      if (!pre) { pre = ui.mapaMascaras.folha(plain(item.texto)); card.append(pre); } else pre.hidden = !pre.hidden;
+    }, { class: "mapa-previa", "aria-label": "Prévia do texto", title: "Prévia do texto" });
     const dica = [item.gatilho, item.atalho].filter(Boolean).join(" · ");
-    barra.append(ui.el("span", { class: "mapa-item-nome", title: item.nome }, item.nome), ui.el("span", { class: "mapa-dica" }, dica), prev);
-    barra.append(ui.button("Usar no laudo", () => {
+    linhaI.append(ui.el("span", { class: "mapa-item-nome", title: item.nome }, item.nome), ui.el("span", { class: "mapa-dica" }, dica), prev);
+    const usar = () => {
       const id = idOf(item);
       if (!EXAMS.some(ex => ex.id === id)) EXAMS.push({ id, name: item.nome, code: autoCode(item.nome), proto: "LeoRad", mask: plain(item.texto), voz: [], groups: [], mine: true, custom: true, tipo: "laudo" });
       renderExams(); selectTab("laudo"); selectExam(id, true); dialog.close();
-    }));
-    barra.append(ui.button("Copiar texto", async () => {
+    };
+    linhaI.append(ui.button("Usar no laudo", usar));
+    ui.mapaMascaras.duploClique(card, usar);
+    linhaI.append(ui.button("Copiar texto", async () => {
       try { await navigator.clipboard.writeText(item.texto); status.textContent = "Texto copiado."; }
       catch (_) { status.textContent = "Não foi possível copiar. Selecione o texto na prévia."; }
     }));
-    if (typeof loadMask === "function") barra.append(ui.button("Salvar nas minhas máscaras", () => {
+    if (typeof loadMask === "function") linhaI.append(ui.button("Salvar nas minhas máscaras", () => {
       dialog.close(); openModal("mascModal"); loadMask(null);
       $("mNome").value = item.nome; $("mVoz").value = item.gatilho || "";
       $("mTexto").innerHTML = textToEditable(plain(item.texto));
       $("mNome").focus();
     }, { class: "mapa-salvar" }));
-    card.append(barra, pre);
+    card.prepend(linhaI);
     return card;
   }
   function render() {
-    const total = ui.mapaMascaras.render({ alvo: list, itens: cache || [], fonte: "leorad", busca: search.value, aberto, linha,
+    const total = ui.mapaMascaras.render({ alvo: list, itens: cache || [], fonte: "leorad", busca: search.value, aberto, linha, barra,
       classe: ui.mapaMascaras.classificar, texto: item => item.nome + " " + (item.gatilho || "") });
     status.textContent = total ? "" : "Nenhuma máscara encontrada.";
   }
@@ -16033,20 +16241,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
   const ui = window.tutuV2;
   if (!ui) return;
   let cache = null, pending = null, generation = 0;
-  const dialog = ui.el("dialog", { id: "mascarasPacsDialog", "aria-labelledby": "mascarasPacsTitle" });
-  const search = ui.el("input", { id: "mascarasPacsSearch", type: "search", placeholder: "Buscar modelo do PACS…", "aria-label": "Buscar no PACS" });
-  const status = ui.el("p", { role: "status" });
-  const list = ui.el("div", { id: "mascarasPacsList" });
-  dialog.append(ui.el("h2", { id: "mascarasPacsTitle" }, "Máscaras do PACS"),
-    ui.button("Fechar", () => dialog.close()), search, status, list);
-  dialog.addEventListener("keydown", event => {
-    if (event.key !== "Escape") return;
-    event.preventDefault();
-    event.stopPropagation();
-    dialog.close();
-  });
-  (ui.bindBackdropClose || window.bindBackdropClose)?.(dialog, () => dialog.close());
-  document.body.append(dialog);
+  const { dialog, search, barra, status, list } = ui.mapaMascaras.dialogo({ id: "mascarasPacsDialog", titulo: "Máscaras do PACS", placeholder: "Buscar modelo do PACS…", rotulo: "Buscar no PACS" });
   const G = () => window.tutuSite?.gh;
   const conectado = () => { const g = G(); return !!(g?.conectado ? g.conectado() : g?.token); };
   const plain = text => String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -16099,29 +16294,30 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
   const aberto = new Set();
   function linha(item) {
     const card = ui.el("article", { class: "leorad-card mapa-linha" });
-    const barra = ui.el("div", { class: "mapa-linha-i" });
-    const pre = ui.el("pre", { hidden: "" }, item.texto);
-    const prev = ui.button("Prévia", () => { pre.hidden = !pre.hidden; }, { class: "mapa-previa", "aria-label": "Prévia do texto", title: "Prévia do texto" });
-    barra.append(ui.el("span", { class: "mapa-item-nome", title: item.nome }, item.nome), prev);
-    barra.append(ui.button("Usar no laudo", () => {
-      const ex = registrar(item);
-      selectTab("laudo"); selectExam(ex.id, true); dialog.close();
-    }));
-    barra.append(ui.button("Copiar texto", async () => {
+    const linhaI = ui.el("div", { class: "mapa-linha-i" });
+    let pre = null;
+    const prev = ui.button("Prévia", () => {
+      if (!pre) { pre = ui.mapaMascaras.folha(maskOf(item)); card.append(pre); } else pre.hidden = !pre.hidden;
+    }, { class: "mapa-previa", "aria-label": "Prévia do texto", title: "Prévia do texto" });
+    linhaI.append(ui.el("span", { class: "mapa-item-nome", title: item.nome }, item.nome), prev);
+    const usar = () => { const ex = registrar(item); selectTab("laudo"); selectExam(ex.id, true); dialog.close(); };
+    linhaI.append(ui.button("Usar no laudo", usar));
+    ui.mapaMascaras.duploClique(card, usar);
+    linhaI.append(ui.button("Copiar texto", async () => {
       try { await navigator.clipboard.writeText(item.texto); status.textContent = "Texto copiado."; }
       catch (_) { status.textContent = "Não foi possível copiar. Selecione o texto na prévia."; }
     }));
-    if (typeof loadMask === "function") barra.append(ui.button("Salvar nas minhas máscaras", () => {
+    if (typeof loadMask === "function") linhaI.append(ui.button("Salvar nas minhas máscaras", () => {
       dialog.close(); openModal("mascModal"); loadMask(null);
       $("mNome").value = item.nome; $("mVoz").value = "";
       $("mTexto").innerHTML = textToEditable(maskOf(item));
       $("mNome").focus();
     }, { class: "mapa-salvar" }));
-    card.append(barra, pre);
+    card.prepend(linhaI);
     return card;
   }
   function render() {
-    const total = ui.mapaMascaras.render({ alvo: list, itens: cache || [], fonte: "pacs", busca: search.value, aberto, linha,
+    const total = ui.mapaMascaras.render({ alvo: list, itens: cache || [], fonte: "pacs", busca: search.value, aberto, linha, barra,
       classe: ui.mapaMascaras.classificar, texto: item => [item.nome, item.escopo, item.grupo, item.subgrupo].join(" ") });
     status.textContent = total ? "" : "Nenhuma máscara encontrada.";
   }
@@ -16435,149 +16631,6 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     if (token !== lastToken) { lastToken = token; loadPrivate(); }
   }, 1500);
   init();
-})();
-
-/* Mapa das máscaras (PACS e LeoRad): Modalidade › Grande área › máscaras, em árvore retrátil, com ordem arrastável salva no navegador. */
-(() => {
-  "use strict";
-  const ui = window.tutuV2;
-  if (!ui) return;
-  const MODS = ["US", "TC", "RM", "RX", "Outras"];
-  const AREAS = ["Neuro", "Colunas", "Cabeça e pescoço", "Tórax", "Abdome", "Pelve", "Musculoesquelético", "Vascular/Doppler", "Mama", "Obstetrícia/GO", "Pediatria", "Intervenção", "Outros"];
-  const fold = s => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
-  const txt = s => " " + fold(s).replace(/[^a-z0-9]+/g, " ").trim() + " ";
-  const R = (...w) => new RegExp("\\b(?:" + w.join("|") + ")", "i");
-  const MOD_GRUPO = { ct: "TC", tc: "TC", mr: "RM", rm: "RM", us: "US", usg: "US", cr: "RX", dr: "RX", rx: "RX" };
-  const MOD_NOME = [["TC", /\b(?:tc|ct|tomo\w*|angiotc)\b/], ["RM", /\b(?:rm|mr|resso\w*|angiorm|colangiorm)\b/],
-    ["US", /\b(?:us|usg|eco|ecografia|ultra\w*|doppler)\b/], ["RX", /\b(?:rx|cr|dr|radiograf\w*|raio x)\b/]];
-  // Ordem importa: a primeira regra que casar define a área.
-  const REGRAS = [
-    ["Intervenção", R("interven", "bloqueio", "biopsia", "puncao", "drenagem", "infiltrac", "ablac", "embolizac", "paaf", "cateter")],
-    ["Colunas", R("coluna", "lombar", "lombossacr", "sacro", "coccix", "plexo", "raque", "medula", "espinhal", "vertebr")],
-    ["Obstetrícia/GO", R("obstet", "morfo", "gesta", "gravid", "feto", "fetal", "trimestre", "translucencia", "nucal", "ginecolog", "transvaginal", "endovaginal", "utero", "ovario", "endometri", "go ")],
-    ["Mama", R("mama", "mamar", "mamo")],
-    ["Pediatria", R("pediatr", "infantil", "neonat", "lactente", "puberal", "fontanela", "pilorica", "invaginac")],
-    ["Cabeça e pescoço", R("pescoco", "tireoid", "paratireoid", "salivar", "parotid", "laringe", "faringe", "seios da face", "face ", "orbita", "ouvido", "mastoid", "temporais", "cavum", "mandibul", "atm ", "glandula", "linfonod")],
-    ["Neuro", R("cranio", "encefal", "cerebr", "hipofis", "sela ", "neuro", "avc", "transcranian", "fossa posterior", "craniano", "epilepsia", "head")],
-    ["Vascular/Doppler", R("doppler", "vascular", "venos", "arterial", "aorta", "angio", "carotid", "variz", "trombose", "tvp")],
-    ["Tórax", R("torax", "toracic", "pulmon", "chest", "mediastin", "cardi", "coracao", "coronar", "costela", "pleura", "calcio")],
-    ["Abdome", R("abdom", "figado", "hepat", "pancreas", "baco", "rim ", "renal", "rins", "urinari", "adrenal", "intestin", "apendic", "enterografia", "colangio", "biliar", "vesicula", "hernia", "uro ")],
-    ["Pelve", R("pelve", "pelvic", "bexiga", "prostat", "reto ", "retal", "escrot", "testicul")],
-    ["Musculoesquelético", R("msk", "joelho", "ombro", "quadril", "tornozelo", "punho", "mao ", "maos", "cotovelo", "pe ", "pes ", "coxa", "perna", "braco", "antebraco", "femur", "tibia", "tendao", "articula", "osso", "osseo", "ossea", "clavicula", "bacia", "sacroiliac", "mmss", "mmii", "membro", "partes moles", "escoliose", "idade ossea")]
-  ];
-  const area = t => { for (const [nome, re] of REGRAS) if (re.test(t)) return nome; return null; };
-  /* item: { nome, grupo, subgrupo, conjunto }; devolve { mod, area }. Subgrupo genérico ("Qualquer um") cai no nome. */
-  function classificar(item) {
-    const nome = txt(item?.nome), resto = txt([item?.subgrupo, item?.grupo, item?.conjunto].filter(Boolean).join(" "));
-    let mod = MOD_GRUPO[fold(item?.grupo).trim()] || null;
-    if (!mod) for (const [m, re] of MOD_NOME) if (re.test(nome) || re.test(resto)) { mod = m; break; }
-    let a = area(nome);
-    if (!a && /\bcervical\b/.test(nome)) a = mod === "US" ? "Cabeça e pescoço" : "Colunas";
-    if (a === "Neuro" && /\bcervical\b/.test(nome) && !/cranio|encefal/.test(nome)) a = "Colunas";
-    return { mod: mod || "Outras", area: a || area(resto) || "Outros" };
-  }
-  const store = {
-    get: k => { try { return JSON.parse(localStorage.getItem(k) || "null"); } catch (_) { return null; } },
-    set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch (_) { /* sem armazenamento */ } }
-  };
-  const chaveOrdem = fonte => "tutu.mapaMascaras.ordem." + fonte;
-  const ordenar = (container, saved) => {
-    const ctx = container.dataset.ctx, ks = saved?.[ctx];
-    if (!ks) return;
-    const nodes = [...container.children].filter(n => n.dataset.k != null);
-    const pos = n => { const i = ks.indexOf(n.dataset.k); return i < 0 ? 1e6 : i; };
-    nodes.map((n, i) => [n, i]).sort((a, b) => pos(a[0]) - pos(b[0]) || a[1] - b[1]).forEach(([n]) => container.append(n));
-  };
-  /* Arrasta filhos diretos de um container (mesmo ctx); ao soltar, grava a ordem do container. */
-  let arrastando = null;
-  function arrastavel(container, aoSoltar) {
-    container.addEventListener("dragstart", e => {
-      const n = e.target.closest?.("[data-k]");
-      if (!n || n.parentElement !== container) return;
-      arrastando = n; e.stopPropagation();
-      e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", n.dataset.k);
-      n.classList.add("mapa-arrasto");
-    });
-    container.addEventListener("dragover", e => {
-      if (!arrastando || arrastando.parentElement !== container) return;
-      const alvo = e.target.closest?.("[data-k]");
-      e.preventDefault(); e.stopPropagation();
-      if (!alvo || alvo.parentElement !== container || alvo === arrastando) return;
-      const r = (alvo.querySelector(":scope > summary, :scope > .mapa-linha") || alvo).getBoundingClientRect();
-      container.insertBefore(arrastando, e.clientY < r.top + r.height / 2 ? alvo : alvo.nextSibling);
-    });
-    container.addEventListener("drop", e => { if (arrastando?.parentElement === container) { e.preventDefault(); e.stopPropagation(); } });
-    container.addEventListener("dragend", () => {
-      if (!arrastando) return;
-      arrastando.classList.remove("mapa-arrasto");
-      if (arrastando.parentElement === container) aoSoltar(container);
-      arrastando = null;
-    });
-  }
-  const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-  /* opts: { alvo, itens, fonte, busca, classe(item)->{mod,area}, linha(item)->Element, texto(item)->string, aberto: Set } */
-  function render(opts) {
-    const { alvo, itens, fonte } = opts, q = fold(opts.busca || "").trim();
-    const aberto = opts.aberto, saved = store.get(chaveOrdem(fonte)) || {};
-    alvo.replaceChildren(); alvo.classList.add("mapa-arvore");
-    const topo = mk("div", "mapa-barra");
-    const abrir = mk("button", "mapa-mini", "Abrir tudo"), fechar = mk("button", "mapa-mini", "Fechar tudo"), rest = mk("button", "mapa-mini mapa-restaurar", "restaurar ordem");
-    for (const b of [abrir, fechar, rest]) b.type = "button";
-    abrir.onclick = () => { alvo.querySelectorAll("details").forEach(d => { d.open = true; if (d.dataset.id) aberto.add(d.dataset.id); }); };
-    fechar.onclick = () => { alvo.querySelectorAll("details").forEach(d => { d.open = false; if (d.dataset.id) aberto.delete(d.dataset.id); }); };
-    rest.title = "Voltar à ordem padrão (modalidades, áreas e máscaras)";
-    rest.onclick = () => { store.set(chaveOrdem(fonte), null); render(opts); };
-    topo.append(abrir, fechar, rest);
-    const raiz = mk("div", "mapa-raiz"); raiz.dataset.ctx = "mods";
-    const porMod = new Map();
-    let total = 0;
-    for (const item of itens) {
-      if (q && !fold(opts.texto(item)).includes(q)) continue;
-      const c = opts.classe(item);
-      if (!porMod.has(c.mod)) porMod.set(c.mod, new Map());
-      const m = porMod.get(c.mod);
-      if (!m.has(c.area)) m.set(c.area, []);
-      m.get(c.area).push(item); total++;
-    }
-    const salvar = cont => {
-      const s = store.get(chaveOrdem(fonte)) || {};
-      s[cont.dataset.ctx] = [...cont.children].filter(n => n.dataset.k != null).map(n => n.dataset.k);
-      store.set(chaveOrdem(fonte), s);
-    };
-    const ramo = (id, titulo, n, cls) => {
-      const d = mk("details", "mapa-ramo " + cls); d.dataset.id = id;
-      d.open = !!q || aberto.has(id);
-      const s = mk("summary", "mapa-resumo"); s.draggable = true; s.title = "Arraste para reordenar";
-      s.append(mk("span", "mapa-nome", titulo), mk("span", "mapa-n", String(n)));
-      d.append(s);
-      d.addEventListener("toggle", () => { if (q) return; d.open ? aberto.add(id) : aberto.delete(id); });
-      return d;
-    };
-    const nMod = Math.max(MODS.length, 1);
-    for (const mod of [...porMod.keys()].sort((a, b) => (MODS.indexOf(a) + 1 || nMod + 1) - (MODS.indexOf(b) + 1 || nMod + 1))) {
-      const areas = porMod.get(mod);
-      const dm = ramo(fonte + "|" + mod, mod, [...areas.values()].reduce((s, l) => s + l.length, 0), "mapa-mod");
-      dm.dataset.k = mod; dm.dataset.mod = mod;
-      const ca = mk("div", "mapa-filhos"); ca.dataset.ctx = "areas:" + mod;
-      for (const a of [...areas.keys()].sort((x, y) => (AREAS.indexOf(x) + 1 || 99) - (AREAS.indexOf(y) + 1 || 99))) {
-        const lista = areas.get(a).slice().sort((x, y) => String(x.nome).localeCompare(String(y.nome), "pt-BR", { numeric: true }));
-        const da = ramo(fonte + "|" + mod + "|" + a, a, lista.length, "mapa-area");
-        da.dataset.k = a; da.dataset.area = a;
-        const ci = mk("div", "mapa-filhos"); ci.dataset.ctx = "itens:" + mod + "|" + a;
-        for (const item of lista) {
-          const l = opts.linha(item); l.dataset.k = String(item.id); l.draggable = true; ci.append(l);
-        }
-        ordenar(ci, saved); arrastavel(ci, salvar);
-        da.append(ci); ca.append(da);
-      }
-      ordenar(ca, saved); arrastavel(ca, salvar);
-      dm.append(ca); raiz.append(dm);
-    }
-    ordenar(raiz, saved); arrastavel(raiz, salvar);
-    alvo.append(topo, raiz);
-    return total;
-  }
-  ui.mapaMascaras = { classificar, render, MODS, AREAS, chaveOrdem };
 })();
 
 /* Casamento local de falas completas; nunca procura comandos dentro do laudo. */
