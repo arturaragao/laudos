@@ -1,4 +1,4 @@
-window.__SITE_VERSION__ = "306ce4e · 16/12 20:32";
+window.__SITE_VERSION__ = "884ea0a · 16/12 21:03";
 /* ============ FORMATAÇÃO ============ */
 const FORMAT = {
   font: "Arial", size: "11pt",
@@ -897,6 +897,8 @@ function acceptAllEdits(){
   sheet.querySelectorAll("p.rmline").forEach(p => p.remove());
   sheet.querySelectorAll(".chg").forEach(s => s.replaceWith(...s.childNodes));
   sheet.querySelectorAll(":scope > p, :scope > div, li").forEach(collapseSpaces);
+  // "[<>]" vazio fora da Indicação clínica é opcional: some ao copiar (122-v2-marcador.js)
+  try{ window.tutuV2?.campos?.limparOpcionais(sheet); }catch(e){}
   /* "Achados adicionais" sem nada embaixo não vai para o laudo */
   const ps = [...sheet.children];
   for (let i = ps.length - 1; i >= 0; i--){
@@ -2294,8 +2296,10 @@ function sidePairs(txt){
   while ((m = ORG_RE.exec(f))) out.add(m[1].replace(/^glandula /, "") + "|" + (m[2].startsWith("direit") ? "D" : "E"));
   return out;
 }
+const semCamposPadrao = t => String(t).replace(/\[<[^\n]*?>\]/g, m => m === "[<>]" ? m : " ".repeat(m.length));
 function computeAlerts(){
-  const al = [], text = laudoText();
+  // Texto padrão de campo do PACS ([<texto>]) ainda não editado não entra na conferência; "[<>]" fica para a contagem de obrigatórios.
+  const al = [], text = semCamposPadrao(laudoText());
   if (!text.trim()){ return al; }
   const lines = text.split("\n");
   const idx = h => lines.findIndex(l => norm(l) === h);
@@ -2309,7 +2313,7 @@ function computeAlerts(){
     }
   }
   if (iC >= 0){
-    const conT2 = lines.slice(iC + 1, iX > iC ? iX : undefined).join("").replace(/[\s\d.]/g, "");
+    const conT2 = lines.slice(iC + 1, iX > iC ? iX : undefined).join("").replace(/\[<>\]/g, "").replace(/[\s\d.]/g, "");
     if (!conT2 && !(current.tipo === "parecer")) al.push(["Conclusão", "A conclusão está vazia."]);
   }
   syncSexo();
@@ -2321,8 +2325,9 @@ function computeAlerts(){
     const v = num(m[1]);
     if ((m[2] === "cm" && v > 30) || (m[2] === "mm" && v > 300)) al.push(["Medida", `"${m[0]}" parece grande demais. Confira a unidade.`]);
   }
-  const obrig = text.match(/\[<>\]/g);
-  if (obrig) al.push(["Obrigatório", `${obrig.length} ${obrig.length === 1 ? "campo obrigatório [<>] sem preencher" : "campos obrigatórios [<>] sem preencher"}.`]);
+  // só "[<>]" vazio na Indicação clínica é obrigatório (Técnica, Achados adicionais etc. são opcionais)
+  const nObrig = window.tutuV2?.campos ? window.tutuV2.campos.contarObrigatorios(text) : (text.match(/\[<>\]/g) || []).length;
+  if (nObrig) al.push(["Obrigatório", `${nObrig} ${nObrig === 1 ? "campo obrigatório [<>] sem preencher" : "campos obrigatórios [<>] sem preencher"}.`]);
   FIELD_RE.lastIndex = 0;
   const fl = text.match(FIELD_RE); if (fl) al.push(["Campo", `Campo não preenchido: ${fl.slice(0,3).join(", ")}`]);
   return al;
@@ -2998,7 +3003,7 @@ function checkTermosModalidade(text){
   return al;
 }
 function localChecks(){
-  const al = computeAlerts(), text = laudoText(); if (!text.trim()) return al;
+  const al = computeAlerts(), text = semCamposPadrao(laudoText()).replace(/\[<>\]/g, "      "); if (!text.trim()) return al;
   al.push(...checkTermosModalidade(text));
   const lines = text.split("\n").map(l => l.trim()), NS = normalSetAll();
   const idx = h => lines.findIndex(l => norm(l) === h);
@@ -15299,7 +15304,22 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
   }
 
   const uncertainties = text => parseDuvidas(text).map(d => ({ start: d.start, end: d.end, text: d.raw, motivo: d.motivo }));
-  const countObrigatorios = text => (String(text || "").match(/\[<>\]/g) || []).length;
+  /* 16/12/2026 (Artur): "[<>]" vazio só é OBRIGATÓRIO na Indicação clínica (e sinônimos). Em Técnica, Achados adicionais e qualquer outra
+     seção é opcional (some ao copiar). Texto sem nenhum título antes do campo = obrigatório (comportamento antigo). */
+  const SEC_CLINICA = /^(?:informacoes clinicas|indicacao clinica|indicacao|dados clinicos|historia clinica)\b/;
+  const SEC_OUTRA = /^(?:informacoes|tecnica|achados|analise|conclusao|impressao|opiniao|comparacao|exame anterior)\b[^.\n]{0,24}:?$/;
+  const foldLinha = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+  const tituloOutraSecao = f => f.length < 40 && SEC_OUTRA.test(f) && !SEC_CLINICA.test(f);
+  const countObrigatorios = text => {
+    let clin = true, n = 0;
+    for (const l of String(text || "").split("\n")) {
+      const f = foldLinha(l); if (!f) continue;
+      if (f.length < 60 && SEC_CLINICA.test(f)) clin = true;
+      else if (tituloOutraSecao(f)) clin = false;
+      if (clin) n += (l.match(/\[<>\]/g) || []).length;
+    }
+    return n;
+  };
 
   const copyWarning = (countOrText, obrigCount = 0) => {
     const nDuv = typeof countOrText === "number" ? countOrText : uncertainties(countOrText).length;
@@ -15390,7 +15410,9 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
 
     const lines = [];
     let pos = 0;
-    for (const raw of src.split("\n")) {
+    // Campos do PACS ([<>] e [<texto padrão>]) ainda não editados não são conferidos: o texto padrão da máscara não é erro do médico.
+    const srcLinhas = src.replace(/\[<[^\n]*?>\]/g, m => " ".repeat(m.length));
+    for (const raw of srcLinhas.split("\n")) {
       const start = pos;
       pos += raw.length + 1;
       const trimmed = raw.trim();
@@ -15634,6 +15656,34 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     return r;
   }
 
+  /* O bloco está na Indicação clínica (obrigatório)? Vale o último título antes dele; sem título = sim. */
+  function blocoClinico(b) {
+    for (let x = b; x; x = x.previousElementSibling) {
+      const f = foldLinha(x.textContent); if (!f) continue;
+      if (f.length < 60 && SEC_CLINICA.test(f)) return true;
+      if (tituloOutraSecao(f)) return false;
+    }
+    return true;
+  }
+  const blocoDe = n => (n.nodeType === 1 ? n : n.parentElement)?.closest?.("#laudo > p, #laudo > div, #laudo > li, #laudo li") || null;
+  /* Ao copiar: some "[<>]" vazio opcional (sem deixar ponto ou linha vazia órfãos). */
+  function limparOpcionais(root) {
+    let mexeu = false;
+    for (const b of [...root.children]) {
+      if (!b.textContent.includes("[<>]") || blocoClinico(b)) continue;
+      for (const n of sheetTextNodes(b)) if (n.nodeValue.includes("[<>]")) n.nodeValue = n.nodeValue.replace(/[ \t]*\[<>\]/g, "");
+      mexeu = true;
+      for (const n of sheetTextNodes(b)) { n.nodeValue = n.nodeValue.replace(/ {2,}/g, " "); }
+      const ns = sheetTextNodes(b); if (ns.length) ns[0].nodeValue = ns[0].nodeValue.replace(/^ +/, "");
+      if (/^[\s.,;:]*$/.test(b.textContent)) {
+        const a = b.previousElementSibling, c = b.nextElementSibling;
+        b.remove();
+        if (a && c && !a.textContent.trim() && !c.textContent.trim()) a.remove();
+      }
+    }
+    return mexeu;
+  }
+
   function hidratar() {
     if (hidratando) return 0;
     hidratando = true;
@@ -15663,7 +15713,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
           const antes = (m[1] || "").trim();
           addOp(m.index, m.index + m[0].length, antes || "preencher", "Conferir ponto incerto");
         }
-        for (const m of txt.matchAll(/\[<>\]/g)) {
+        if (blocoClinico(blk)) for (const m of txt.matchAll(/\[<>\]/g)) {
           addOp(m.index, m.index + m[0].length, "[<>]", "Campo obrigatório — preencha (↓ editar)", "obrig");
         }
 
@@ -16011,19 +16061,20 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
   function atualizarObrigatorios() {
     if (typeof sheet === "undefined" || !sheet) return 0;
     let total = 0;
-    const ranges = [];
+    const ranges = [], opc = [];
     for (const n of sheetTextNodes(sheet)) {
       const v = n.nodeValue || "";
       if (!v.includes("[<>]")) continue;
       const emDuvida = !!(n.parentElement && n.parentElement.closest(".v2-duvida-obrig"));
+      const bloco = blocoDe(n), clin = !bloco || blocoClinico(bloco);
       for (const m of v.matchAll(/\[<>\]/g)) {
-        total++;
+        if (clin) total++;
         if (emDuvida) continue;
         try {
           const r = document.createRange();
           r.setStart(n, m.index);
           r.setEnd(n, m.index + 4);
-          ranges.push(r);
+          (clin ? ranges : opc).push(r);
         } catch (_) {}
       }
     }
@@ -16031,6 +16082,8 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
       if (typeof CSS !== "undefined" && CSS.highlights && typeof Highlight !== "undefined") {
         if (ranges.length) CSS.highlights.set("tutu-obrigatorio", new Highlight(...ranges));
         else CSS.highlights.delete("tutu-obrigatorio");
+        if (opc.length) CSS.highlights.set("tutu-opcional", new Highlight(...opc));
+        else CSS.highlights.delete("tutu-opcional");
       }
     } catch (_) {}
     return total;
@@ -16101,10 +16154,11 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     const nObrig = atualizarObrigatorios();
     // 12/12/2026 (Artur): uma pílula só (a vermelha de [<>] saiu); "Obrigatório" quando a dúvida é campo obrigatório.
     obrigPill.hidden = true;
-    const lista = listar();
-    const soObrig = !lista.length && nObrig > 0;
-    pill.hidden = !lista.length && !soObrig;
-    pill.classList.toggle("v2-so-obrig", soObrig);
+    // 16/12/2026 (Artur): campos [<>] não aparecem na barra (o laranja já chama atenção); a barra é só das dúvidas de verdade.
+    const lista = listar().filter(el => !ehObrigNaoPreenchido(el));
+    const soObrig = false;
+    pill.hidden = !lista.length;
+    pill.classList.remove("v2-so-obrig");
     if (pill.hidden) return;
     const dica = "F4 começa a edição · ← → navegar · Enter confirma · ↓ edita · Delete apaga · Esc sai";
     if (soObrig) {
@@ -16264,7 +16318,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
 
   doCopy = () => {
     const lista = listar();
-    const nObrig = countObrigatorios(sheetText());
+    const nObrig = countObrigatorios(laudoText());
     const nDuvOutras = lista.filter(el => !ehObrigNaoPreenchido(el)).length;
     const warning = copyWarning(nDuvOutras, nObrig);
     if (!warning) return originalCopy();
@@ -16272,6 +16326,7 @@ FORMATO DA RESPOSTA: ${d.parecer ? "uma única linha, só a frase." : "duas part
     if (!dialog.open) dialog.showModal();
   };
 
+  ui.campos = { contarObrigatorios: countObrigatorios, limparOpcionais, blocoClinico };
   ui.duvidas = {
     hidratar, analisar, aposIA, listar, selecionar, navegar, confirmar, apagar,
     entrarEdicao, sair, atualizarObrigatorios, irParaProximoObrigatorio,

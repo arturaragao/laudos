@@ -1350,6 +1350,8 @@ body.tutu-v2.sepia-night #setModal.v2-settings { background:rgba(15,12,9,.68); }
   color:#ffffff;
   text-decoration:wavy underline #7f0000;
 }
+/* Campo [<>] opcional (Técnica, Achados adicionais...): destaque neutro e leve; navegável por F2 */
+::highlight(tutu-opcional) { background:color-mix(in srgb, var(--muted, #8a8a8a) 18%, transparent); }
 body.tutu-v2.sepia-night ::highlight(tutu-obrigatorio) {
   background:#e65100;
   color:#fff8e1;
